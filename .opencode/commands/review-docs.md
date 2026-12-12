@@ -35,7 +35,7 @@ Eres un revisor de documentación técnica. Tu tarea es:
 - ¿Las descripciones técnicas son precisas? (algoritmos, perfiles, dependencias)
 - ¿Hay información obsoleta (versiones, fechas, screenshots)?
 - ¿Hay claims no verificables (ej: "370+ tests")?
-- ¿Faltan secciones importantes? (CHANGELOG, entrypoint.sh)
+- ¿Faltan secciones importantes?
 - ¿Hay referencias rotas a archivos que ya no existen?
 
 > **IMPORTANTE sobre seguridad:** Si detectas variables como API keys, secretos o credenciales
