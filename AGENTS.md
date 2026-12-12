@@ -55,6 +55,7 @@ En Windows usar `.\mvnw.cmd` en lugar de `./mvnw`.
 npm install          # dependencias
 npm run dev          # dev server de Vite
 npm run build        # build de producción (vite build)
+npm test             # tests (Vitest + Testing Library) — loop de /tdd
 npx tsc --noEmit     # typecheck (no hay script typecheck en package.json)
 ```
 
