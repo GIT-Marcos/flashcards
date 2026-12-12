@@ -14,18 +14,13 @@ Eres un revisor de documentación técnica. Tu tarea es:
 
 - README.md
 - AGENTS.md
-- CONTRIBUTING.md
-- SECURITY.md
 - .env.example
 - .gitignore (raíz del proyecto)
 - .opencode/.gitignore (reglas de exclusión de opencode)
-- doc/SDD.md
-- doc/csrf-security-decision.md
-- Todos los archivos dentro de doc/ (se lee todo el directorio)
-- pom.xml (para metadatos del proyecto)
+- GLOSSARY.md (si existe)
+- Todos los archivos dentro de doc/ y docs/ (se leen los dos directorios completos)
+- api/pom.xml (para metadatos del proyecto)
 - .opencode/opencode.jsonc (configuración de OpenCode)
-- .opencode/opencode.example.jsonc (plantilla de configuración de OpenCode)
-- .github/PULL_REQUEST_TEMPLATE.md
 
 ### 2. Lee los archivos fuente principales para verificar claims vs realidad
 
