@@ -58,5 +58,5 @@ Desktop.ini
 # Vite plugin caches (keep generic)
 *.timestamp-*
 
-# opencode config with secrets (use opencode.example.jsonc as template)
+# opencode config with secrets
 .opencode/opencode.jsonc

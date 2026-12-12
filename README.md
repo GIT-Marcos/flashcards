@@ -34,7 +34,7 @@ tarjeta nuevamente.
 | Seguridad | JWT (access + refresh token), Rate Limiting (Bucket4j), AES-256-GCM |
 | Email     | Maileroo REST API, Thymeleaf                                        |
 | IA        | OpenAI, Anthropic, Google, Mistral, OpenRouter (REST)               |
-| Testing   | JUnit 5, TestContainers, MockMvc, AssertJ                           |
+| Testing   | JUnit 6, TestContainers, MockMvc, AssertJ                           |
 | Deploy    | Render, Docker                                                      |
 
 ---
@@ -58,10 +58,10 @@ cp .env.example .env
 # Editar .env con tus valores
 
 # 2. Levantar PostgreSQL
-docker-compose up -d
+cd api
+docker-compose up -d --env-file ../.env
 
 # 3. Ejecutar la API
-cd api
 ./mvnw spring-boot:run
 ```
 

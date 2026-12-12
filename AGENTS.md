@@ -14,33 +14,128 @@ Monorepo. Dos módulos independientes, sin sistema compartido de build. Cada uno
 
 # Fuentes de verdad
 
-La documentación es la fuente de verdad a partir de la cual se implementa el código y toda funcionalidad del sistema
+La documentación es la fuente de verdad a partir de la cual se implementa el código y toda funcionalidad del sistema.
+
+| Documentación        | Ubicación               | Contenido                                                   |
+|----------------------|-------------------------|-------------------------------------------------------------|
+| Diseño de módulos    | `doc/api/`, `doc/front/`| SDD del backend, planes de implementación, diseño frontend  |
+| Decisiones (ADRs)    | `docs/adr/`             | Decisiones arquitectónicas numeradas (`0001-slug.md`, ...)  |
+| Lenguaje del dominio | `GLOSSARY.md` (raíz)    | Glosario del dominio — creación lazy vía `/domain-modeling` |
+| Config del agente    | `docs/agents/`          | Issue tracker, labels de triage, reglas de consumo de docs  |
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues en `GIT-Marcos/flashcards`, gestionados vía MCP github (`gh` CLI no instalado). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Vocabulario canónico de triage por defecto: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` en la raíz, ADRs en `docs/adr/`, diseño de módulos en `doc/`. See `docs/agents/domain.md`.
 
 # Comandos
 
 ## API module (run from `api/`)
 
-```
-*completar
+En Windows usar `.\mvnw.cmd` en lugar de `./mvnw`.
+
+```bash
+./mvnw clean package -DskipTests   # build completo sin tests
+./mvnw test                        # tests (requiere Docker — Testcontainers)
+./mvnw spring-boot:run             # arranca la API en :8080 (perfil dev)
 ```
 
 ## Frontend module (run from `front/`)
 
+```bash
+npm install          # dependencias
+npm run dev          # dev server de Vite
+npm run build        # build de producción (vite build)
+npm test             # tests (Vitest + Testing Library) — loop de /tdd
+npx tsc --noEmit     # typecheck (no hay script typecheck en package.json)
 ```
-*completar
-```
+
+No hay linter configurado en `front/package.json`.
 
 ## Personalizados para el agente IA
 
-```
-*completar
-```
+Slash-commands del proyecto (`.opencode/commands/`), independientes del workflow:
+
+| Comando                                      | Qué hace                                                                    |
+|----------------------------------------------|-----------------------------------------------------------------------------|
+| `/commit [--no-verify]`                      | Commit conventional con vista previa y confirmación                         |
+| `/e2e-test [--skip-build]`                   | Suite E2E completa contra la API (Docker Compose + 13 tests curl)           |
+| `/check-updates [--front-only|--back-only|--security-only]` | Análisis de versiones y seguridad — solo reporta, no modifica |
+| `/review-docs`                               | Revisa la documentación y detecta desactualizaciones/inconsistencias        |
+
+Skills del workflow (`.agents/skills/`, gestionadas por skills.sh — ver `skills-lock.json`): `/grill-with-docs`, `/to-spec`, `/to-tickets`, `/implement`, `/implement-spec`, `/tdd`, `/code-review`, `/pr`, `/retro`, `/diagnosing-bugs`, `/triage`, `/wayfinder`, `/improve-codebase-architecture`, `/ask-matt`, entre otras. El router oficial para elegir skill es `/ask-matt`.
 
 ## Developer Commands
 
 ```powershell
-*completar
+# PostgreSQL en localhost:5433 (docker-compose.yml vive en api/)
+cd api; docker-compose up -d --env-file ..\.env
+
+# API
+cd api; .\mvnw.cmd test                  # tests (requiere Docker)
+cd api; .\mvnw.cmd spring-boot:run       # API en :8080 (perfil dev)
+
+# Front
+cd front; npm install
+cd front; npm run dev
 ```
+
+# Workflow del agente
+
+El harness de OpenCode usa los agentes nativos por defecto + las skills de
+[mattpocock/skills](https://github.com/mattpocock/skills) instaladas en `.agents/skills/`
+(gestionadas con skills.sh, ver `skills-lock.json`). No hay agente planificador primario:
+la disciplina del flujo vive en las skills.
+
+## Flujo principal (idea → ship)
+
+1. **`/grill-with-docs`** — entrevista que afina la idea y deja rastro (`GLOSSARY.md`, ADRs).
+   **Entrada obligatoria para trabajo no-trivial** (features, refactors grandes). Fuera de un
+   directorio de trabajo, usar `/grill-me` (stateless).
+2. **`/to-spec` → `/to-tickets`** — spec publicada al tracker y troceada en tickets con
+   dependencias declaradas.
+3. **Ejecución**, según tamaño:
+   - Por ticket: `/implement` con ventana de contexto fresca por ticket (`/clear` entre tickets).
+   - Spec completa: `/implement-spec` — subagentes en paralelo sobre la frontera de tickets listos.
+4. **`/tdd`** dentro de la implementación (rojo-verde-refactor, una slice vertical cada vez).
+5. **`/code-review`** — revisión de dos ejes (Standards + Spec) del diff; **`/pr`** para el cuerpo del PR.
+6. **`/retro`** — al cerrar una sesión, propone mejoras al entorno del agente (checks deterministas,
+   estándares de código), no al código.
+
+## Rutas de entrada (on-ramps)
+
+- Bugs y peticiones acumulándose → **`/triage`** (solo para issues que no creaste tú).
+- Bug difícil o regresión → **`/diagnosing-bugs`** → después `/retro`.
+- Esfuerzo enorme y brumoso → **`/wayfinder`** (produce decisiones; entrega en `/to-spec`, nunca directo a `/implement`).
+
+## Higiene de contexto
+
+- Los pasos 1-2 van en una sola ventana de contexto sin compactar.
+- Cada `/implement` arranca fresco, solo con su ticket y su spec.
+- En límites de fase, `/compact` es el default; `/clear` solo si nada de lo anterior importa para lo siguiente.
+
+## Mantenimiento
+
+- `/improve-codebase-architecture` cada pocos días: encuentra oportunidades de simplificación
+  que entran al flujo por `/grill-with-docs`.
+- Ante la duda sobre qué skill usar: `/ask-matt`.
+
+## Notas
+
+- Las skills model-invoked (`tdd`, `code-review`, `pr`, `diagnosing-bugs`, `domain-modeling`,
+  `codebase-design`, `research`, `prototype`, `writing-for-agents`) las alcanza el agente solo
+  cuando la tarea encaja; también pueden invocarse manualmente.
+- Si una skill referencia `gh` CLI o herramientas de Claude Code, usar el equivalente de este
+  entorno (MCP github, tools nativas de OpenCode) según `docs/agents/issue-tracker.md`.
 
 # Database
 

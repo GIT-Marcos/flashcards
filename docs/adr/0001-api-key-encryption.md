@@ -159,7 +159,7 @@ Consider migrating to a managed KMS (AWS KMS, GCP Cloud KSM) or HashiCorp Vault 
 - `dto/request/CreateApiKeyRequest.java` — receives provider + plaintext key
 - `dto/response/ApiKeyResponse.java` — exposes only `id`, `provider`, `keyAlias`, `createdAt`
 - `config/encryption/AesEncryptionConverter.java` — JPA AttributeConverter
-- `doc/api-key-encryption-decision.md` — this document
+- `docs/adr/0001-api-key-encryption.md` — this document
 
 ### Modified files
 
