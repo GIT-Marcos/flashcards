@@ -89,6 +89,30 @@ cd front; npm install
 cd front; npm run dev
 ```
 
+## Setup de hooks (una vez por clone)
+
+```powershell
+npm i -g lefthook    # binario global
+lefthook install     # instala los hooks en .git/hooks
+```
+
+`lefthook.yml` define la verificación local del repo: `pre-commit` corre el nivel 1 (tests unitarios de API,
+tests de front, typecheck) y `pre-push` corre los niveles 2+3 (suite completa de API con Testcontainers +
+build de front). El `pre-push` **aborta si Docker no está corriendo**. El nivel 4 (pre-deploy) es manual:
+ver [`docs/preprod-checklist.md`](docs/preprod-checklist.md).
+
+# Política de commits y pushes
+
+- **Los commits los hace el dev, manualmente, con `/commit`** — idealmente en una sesión de IA dedicada
+  exclusivamente a eso, para revisar en el IDE qué ha modificado el agente. El alcance del commit lo
+  controla el dev.
+- **El agente nunca ejecuta `git commit` ni `git push`** en sesiones de trabajo: ni por iniciativa propia
+  ni bajo orden explícita. Si el dev pide un commit durante una sesión de trabajo, el agente remite a la
+  sesión dedicada con `/commit`.
+- `--no-verify` solo se aplica cuando el dev lo pasa explícitamente a `/commit` (el comando muestra en su
+  vista previa un banner con las verificaciones que se saltan). El agente nunca lo añade por su cuenta.
+- Un push a `main` dispara el deploy a prod.
+
 # Workflow del agente
 
 El harness de OpenCode usa los agentes nativos por defecto + las skills de
