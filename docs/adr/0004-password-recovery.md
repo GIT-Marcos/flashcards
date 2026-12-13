@@ -142,7 +142,7 @@ Files modified in this revision:
 - `dto/response/ResetPasswordResponse.java`
 - `exception/domain/InvalidResetPasswordTokenException.java`
 - `templates/email/password-reset.html`
-- `doc/password-recovery-decision.md`
+- `docs/adr/0004-password-recovery.md`
 
 ### Modified files (7)
 

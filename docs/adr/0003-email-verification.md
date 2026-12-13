@@ -141,7 +141,7 @@ Files modified in this revision:
 - `templates/confirm-email.html`
 - `templates/email-verified.html`
 - `templates/email/email-verification.html`
-- `doc/email-verification-decision.md`
+- `docs/adr/0003-email-verification.md`
 
 ### Modified files (7)
 

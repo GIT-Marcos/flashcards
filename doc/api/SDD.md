@@ -110,7 +110,7 @@ separando responsabilidades de presentación, lógica de negocio y persistencia.
 * **Templates:** Thymeleaf (emails HTML).
 * **Email:** Maileroo REST API (maileroo-java-sdk 1.0.0) + Spring Retry 2.0.13.
 * **IA:** 5 proveedores (OpenAI, Anthropic, Google, Mistral, OpenRouter) vía REST directo.
-* **Tests:** JUnit 5 (Jupiter), Mockito, TestContainers, MockMvcTester.
+* **Tests:** JUnit 6 (Jupiter), Mockito, TestContainers, MockMvcTester.
 
 ### 5.4 Seguridad de Actuator
 
@@ -931,7 +931,7 @@ V1 --> U1
 
 | Tipo                     | Cantidad | Propósito                                                              |
 |--------------------------|----------|------------------------------------------------------------------------|
-| Unit Tests               | 21       | Cobertura de servicios, filtros, utilidades y AI con JUnit 5 + Mockito |
+| Unit Tests               | 21       | Cobertura de servicios, filtros, utilidades y AI con JUnit 6 + Mockito |
 | Controller Tests (Slice) | 9        | MockMvcTester con AssertJ, seguridad y serialización                   |
 | Security Tests           | 2        | Filtros JWT y límites de acceso (MockMvcTester / Mockito)              |
 | Integration Tests        | 14       | TestContainers para datos, concurrencia, transacciones y endpoints     |
@@ -949,10 +949,9 @@ V1 --> U1
 
 ## 9. Plan de Despliegue y Rollout
 
-* **Entorno:** (Ej. Railway, Render, AWS).
-* **CI/CD:** GitHub Actions (`.github/workflows/ci.yml`, `codeql.yml`, `stale.yml`) para compilación, tests, análisis de
-  seguridad y gestión de issues.
-* **Contenerización:** Archivo `Dockerfile` + `entrypoint.sh` para replicabilidad y entrypoint del contenedor.
+* **Entorno:** Render (producción).
+* **Contenerización:** Archivo `Dockerfile` + `entrypoint.sh` (en `api/`) para replicabilidad y entrypoint del contenedor.
+* **CI/CD:** No implementado — ver futuras mejoras (§10).
 
 ---
 
@@ -960,6 +959,7 @@ V1 --> U1
 
 * **Observabilidad:** Logging con SLF4J + Métricas Micrometer.
 * **Futuras Mejoras:**
+    * CI/CD con GitHub Actions (compilación, tests, análisis de seguridad).
     * Exportación a PDF.
     * Integración con IA para generar preguntas.
     * Exportar-importar decks.
@@ -1107,17 +1107,7 @@ V1 --> U1
 
 ## 12. Glosario
 
-1. **Card / Tarjeta de Estudio:** Unidad mínima de estudio con cara frontal (pregunta) y dorsal (respuesta).
-2. **Deck / Mazo:** Colección de tarjetas organizadas por temática.
-3. **Review / Revisión:** Evaluación de una tarjeta durante el estudio, registrando la calidad de recuerdo.
-4. **Study Session / Sesión de Estudio:** Conjunto de revisiones agrupadas por tiempo, con métricas de rendimiento.
-5. **Notification / Notificación:** Recordatorio por email enviado cuando hay tarjetas pendientes de repaso.
-6. **Session Threshold / Límite de Sesión:** Tiempo máximo de inactividad (en minutos) antes de cerrar una sesión.
-7. **Notification Hour / Hora de Notificación:** Hora local del usuario a la que se envían los recordatorios.
-8. **SM-2:** Algoritmo de repetición espaciada de SuperMemo, base del sistema de espaciado de repasos.
-9. **Easiness Factor (EF):** Factor de facilidad que mide la dificultad percibida de una tarjeta (mínimo 1.3).
-10. **Cursor Pagination:** Técnica de paginación basada en un cursor (ID/fecha) en lugar de offset, más eficiente para
-    grandes volúmenes.
+El glosario del dominio vive en [`GLOSSARY.md`](../../GLOSSARY.md) (raíz del repo) — única fuente canónica del lenguaje del proyecto.
 
 ---
 

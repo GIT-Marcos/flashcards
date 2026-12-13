@@ -1,0 +1,55 @@
+# yaml-language-server: $schema=https://lefthook.dev/schema.json
+# Verificaciones del repo:
+#   pre-commit -> nivel 1 (rapido, sin Docker)
+#   pre-push   -> niveles 2+3 (suite completa; requiere Docker)
+# El nivel 4 (pre-deploy) es manual: docs/preprod-checklist.md
+#
+# Filtrado (sin pipes, robusto en Windows): `root` limita cada comando a su modulo
+# (api/, front/) y `exclude` descarta documentacion (*.md, docs/, doc/, .agents/,
+# .opencode/). Si tras el filtro no queda ningun archivo, el comando se salta.
+# glob_matcher: doublestar -> patrones ** al estilo bash (incluye la raiz del repo).
+
+glob_matcher: doublestar
+
+pre-commit:
+  parallel: true
+  commands:
+    api-unit:
+      root: api
+      exclude:
+        - '**/*.md'
+        - '.agents/**'
+        - '.opencode/**'
+        - 'docs/**'
+        - 'doc/**'
+      run: ./mvnw.cmd test -Dtest="com.cards.api.unit.*Test,com.cards.api.util.*Test" -Dsurefire.failIfNoSpecifiedTests=false
+    front-tests:
+      root: front
+      exclude:
+        - '**/*.md'
+        - '.agents/**'
+        - '.opencode/**'
+        - 'docs/**'
+        - 'doc/**'
+      run: npm test
+    front-typecheck:
+      root: front
+      exclude:
+        - '**/*.md'
+        - '.agents/**'
+        - '.opencode/**'
+        - 'docs/**'
+        - 'doc/**'
+      run: npx tsc --noEmit
+
+pre-push:
+  piped: true
+  commands:
+    docker-guard:
+      run: 'docker info --format "{{.ServerVersion}}" || (echo "ERROR: Docker no esta corriendo. Los tests de integracion (Testcontainers) no pueden ejecutarse." && echo "Opciones: (1) arranca Docker Desktop y repite el push  (2) git push --no-verify bajo tu responsabilidad" && exit 1)'
+    api-full:
+      root: api
+      run: ./mvnw.cmd test
+    front-build:
+      root: front
+      run: npm run build

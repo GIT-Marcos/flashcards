@@ -41,6 +41,19 @@ Crea un commit conventional de todos los cambios detectados.
    feat(agent): add Foo service for bar processing
    ```
 
+   Si el argumento `$ARGUMENTS` contiene `--no-verify`, la vista previa debe incluir además este banner ANTES de
+   pedir confirmación:
+
+   ```
+   ⚠ SALTANDO VERIFICACIONES (--no-verify):
+     - pre-commit  (nivel 1: tests unitarios API + tests front + typecheck)
+     - pre-push    (niveles 2+3: suite completa API con Testcontainers + build front)
+   Este commit y su push no ejecutarán ninguna verificación. Los hooks solo se restablecen en el siguiente
+   commit normal.
+   ```
+
+   Si el usuario no incluyó `--no-verify`, el agente NUNCA lo añade por iniciativa propia.
+
 6. Usa la herramienta `question` para preguntar "¿Confirmas el commit?" con estas opciones. **Restricción**: NUNCA
    omitas este paso, sin importar cuán obvio parezca el commit. Siempre debes mostrar la vista previa y esperar
    confirmación explícita. Si el usuario elige "Editar mensaje", muestra primero el mensaje actual tal como fue
@@ -52,3 +65,6 @@ Crea un commit conventional de todos los cambios detectados.
 7. Si el usuario confirma o edita, ejecuta el commit con la herramienta bash:
     - Si el argumento `$ARGUMENTS` contiene `--no-verify`, usa: `git add -A && git commit --no-verify -m "<mensaje>"`
     - Si no: `git add -A && git commit -m "<mensaje>"`
+    - `--no-verify` es válido SOLO si el usuario lo pasó explícitamente en `$ARGUMENTS`; el agente nunca lo
+      añade por su cuenta. Con `--no-verify`, la vista previa del paso 5 ya habrá mostrado el banner de
+      advertencia y el usuario habrá confirmado igualmente.
