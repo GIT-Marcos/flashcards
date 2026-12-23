@@ -154,48 +154,48 @@ class SecuritySmokeTest {
     class ProtectedEndpoints {
 
         @Test
-        @DisplayName("GET /users/me should return 403 without JWT")
+        @DisplayName("GET /users/me should return 401 without JWT")
         void usersMeShouldReturn403WithoutToken() {
             assertThatThrownBy(() -> restTemplate.getForEntity(url("/users/me"), String.class))
                 .isInstanceOf(HttpClientErrorException.class)
                 .satisfies(e -> assertThat(((HttpClientErrorException) e).getStatusCode())
-                    .isEqualTo(HttpStatus.FORBIDDEN));
+                    .isEqualTo(HttpStatus.UNAUTHORIZED));
         }
 
         @Test
-        @DisplayName("GET /decks should return 403 without JWT")
+        @DisplayName("GET /decks should return 401 without JWT")
         void decksShouldReturn403WithoutToken() {
             assertThatThrownBy(() -> restTemplate.getForEntity(url("/decks"), String.class))
                 .isInstanceOf(HttpClientErrorException.class)
                 .satisfies(e -> assertThat(((HttpClientErrorException) e).getStatusCode())
-                    .isEqualTo(HttpStatus.FORBIDDEN));
+                    .isEqualTo(HttpStatus.UNAUTHORIZED));
         }
 
         @Test
-        @DisplayName("GET /cards should return 403 without JWT")
+        @DisplayName("GET /cards should return 401 without JWT")
         void cardsShouldReturn403WithoutToken() {
             assertThatThrownBy(() -> restTemplate.getForEntity(url("/cards/deck/1/pending"), String.class))
                 .isInstanceOf(HttpClientErrorException.class)
                 .satisfies(e -> assertThat(((HttpClientErrorException) e).getStatusCode())
-                    .isEqualTo(HttpStatus.FORBIDDEN));
+                    .isEqualTo(HttpStatus.UNAUTHORIZED));
         }
 
         @Test
-        @DisplayName("GET /reviews should return 403 without JWT")
+        @DisplayName("GET /reviews should return 401 without JWT")
         void reviewsShouldReturn403WithoutToken() {
             assertThatThrownBy(() -> restTemplate.getForEntity(url("/reviews/1"), String.class))
                 .isInstanceOf(HttpClientErrorException.class)
                 .satisfies(e -> assertThat(((HttpClientErrorException) e).getStatusCode())
-                    .isEqualTo(HttpStatus.FORBIDDEN));
+                    .isEqualTo(HttpStatus.UNAUTHORIZED));
         }
 
         @Test
-        @DisplayName("GET /sessions should return 403 without JWT")
+        @DisplayName("GET /sessions should return 401 without JWT")
         void sessionsShouldReturn403WithoutToken() {
             assertThatThrownBy(() -> restTemplate.getForEntity(url("/sessions"), String.class))
                 .isInstanceOf(HttpClientErrorException.class)
                 .satisfies(e -> assertThat(((HttpClientErrorException) e).getStatusCode())
-                    .isEqualTo(HttpStatus.FORBIDDEN));
+                    .isEqualTo(HttpStatus.UNAUTHORIZED));
         }
     }
 
@@ -208,12 +208,12 @@ class SecuritySmokeTest {
     class AdminEndpoints {
 
         @Test
-        @DisplayName("GET /admin/users should return 403 for unauthenticated user")
+        @DisplayName("GET /admin/users should return 401 for unauthenticated user")
         void adminUsersShouldReturn403ForUnauthenticated() {
             assertThatThrownBy(() -> restTemplate.getForEntity(url("/admin/users"), String.class))
                 .isInstanceOf(HttpClientErrorException.class)
                 .satisfies(e -> assertThat(((HttpClientErrorException) e).getStatusCode())
-                    .isEqualTo(HttpStatus.FORBIDDEN));
+                    .isEqualTo(HttpStatus.UNAUTHORIZED));
         }
     }
 

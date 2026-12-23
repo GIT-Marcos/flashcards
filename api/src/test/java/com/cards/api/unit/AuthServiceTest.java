@@ -19,8 +19,8 @@ import com.cards.api.service.AuthService;
 import com.cards.api.service.JwtService;
 import com.cards.api.service.PasswordFingerprintService;
 import com.cards.api.service.PendingRegistrationService;
+import com.cards.api.service.RefreshTokenService;
 import com.cards.api.service.notification.EmailService;
-import com.cards.api.util.TokenType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -73,6 +73,8 @@ class AuthServiceTest {
     private PendingRegistrationService pendingRegistrationService;
     @Mock
     private PasswordFingerprintService passwordFingerprintService;
+    @Mock
+    private RefreshTokenService refreshTokenService;
 
     @Captor
     ArgumentCaptor<UserLoginEvent> eventCaptor;
@@ -98,7 +100,7 @@ class AuthServiceTest {
 
         authService = new AuthService(eventPublisher, userRepository, passwordEncoder,
                 jwtService, authenticationManager, securityUserMapper, emailService, properties,
-                pendingRegistrationService, passwordFingerprintService);
+                pendingRegistrationService, passwordFingerprintService, refreshTokenService);
     }
 
     // ======================== HELPERS ========================
@@ -223,9 +225,8 @@ class AuthServiceTest {
             when(securityUserMapper.toSecurityUser(any(User.class))).thenReturn(MOCK_SECURITY_USER);
             when(jwtService.generateToken(any(SecurityUser.class)))
                     .thenReturn(VALID_TOKEN);
-
-            when(jwtService.generateRefreshToken(any(SecurityUser.class)))
-                    .thenReturn(VALID_REFRESH);
+            when(refreshTokenService.createSession(1L))
+                    .thenReturn(new RefreshTokenService.IssuedRefreshToken(1L, VALID_REFRESH));
 
             AuthResponse response = authService.login(request, null);
 
@@ -279,62 +280,64 @@ class AuthServiceTest {
     class RefreshToken {
 
         @Test
-        @DisplayName("should refresh tokens when valid refresh token is provided")
+        @DisplayName("should rotate refresh token and issue new access token")
         void shouldRefreshTokens() {
             User user = persistedUser();
-            io.jsonwebtoken.Claims mockClaims = io.jsonwebtoken.Jwts.claims()
-                    .add("tokenType", TokenType.REFRESH)
-                    .subject("testuser")
-                    .build();
 
+            when(refreshTokenService.rotate("valid-refresh-token"))
+                    .thenReturn(Optional.of(new RefreshTokenService.IssuedRefreshToken(1L, "new-refresh")));
+            when(userRepository.findById(1L)).thenReturn(Optional.of(user));
             when(securityUserMapper.toSecurityUser(any(User.class))).thenReturn(MOCK_SECURITY_USER);
-            when(jwtService.isRefreshToken(anyString())).thenReturn(true);
-            when(jwtService.extractUsername(anyString())).thenReturn("testuser");
-            when(userRepository.findByUsernameIgnoreCase("testuser")).thenReturn(Optional.of(user));
-            when(jwtService.isTokenValid(anyString(), any(SecurityUser.class))).thenReturn(true);
             when(jwtService.generateToken(any(SecurityUser.class))).thenReturn("new-access");
-            when(jwtService.generateRefreshToken(any(SecurityUser.class))).thenReturn("new-refresh");
 
             AuthResponse response = authService.refreshToken("valid-refresh-token");
 
             assertThat(response.accessToken()).isEqualTo("new-access");
             assertThat(response.refreshToken()).isEqualTo("new-refresh");
+            assertThat(response.username()).isEqualTo("testuser");
         }
 
         @Test
-        @DisplayName("should throw InvalidRefreshTokenException when token is not a refresh token")
-        void shouldThrowWhenTokenTypeIsNotRefresh() {
-            when(jwtService.isRefreshToken(anyString())).thenReturn(false);
+        @DisplayName("should throw InvalidRefreshTokenException when token is blank")
+        void shouldThrowWhenTokenBlank() {
+            assertThatThrownBy(() -> authService.refreshToken(" "))
+                    .isInstanceOf(InvalidRefreshTokenException.class)
+                    .hasMessage("Refresh token must not be null or empty");
+            verifyNoInteractions(refreshTokenService);
+        }
 
-            assertThatThrownBy(() -> authService.refreshToken("access-token-as-refresh"))
-                    .isInstanceOf(InvalidRefreshTokenException.class);
+        @Test
+        @DisplayName("should throw InvalidRefreshTokenException when rotation is rejected")
+        void shouldThrowWhenRotationRejected() {
+            when(refreshTokenService.rotate("invalid-refresh")).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> authService.refreshToken("invalid-refresh"))
+                    .isInstanceOf(InvalidRefreshTokenException.class)
+                    .hasMessage("Invalid refresh token");
         }
 
         @Test
         @DisplayName("should throw InvalidRefreshTokenException when user not found")
         void shouldThrowWhenUserNotFound() {
-            when(jwtService.isRefreshToken(anyString())).thenReturn(true);
-            when(jwtService.extractUsername(anyString())).thenReturn("ghost");
-            when(userRepository.findByUsernameIgnoreCase("ghost")).thenReturn(Optional.empty());
+            when(refreshTokenService.rotate("refresh-for-ghost"))
+                    .thenReturn(Optional.of(new RefreshTokenService.IssuedRefreshToken(999L, "new-refresh")));
+            when(userRepository.findById(999L)).thenReturn(Optional.empty());
 
             assertThatThrownBy(() -> authService.refreshToken("refresh-for-ghost"))
                     .isInstanceOf(InvalidRefreshTokenException.class);
         }
+    }
+
+    @Nested
+    @DisplayName("logout")
+    class Logout {
 
         @Test
-        @DisplayName("should throw RuntimeException when refresh token is invalid")
-        void shouldThrowWhenRefreshTokenInvalid() {
-            User user = persistedUser();
+        @DisplayName("should delegate session revocation to RefreshTokenService")
+        void shouldDelegateLogout() {
+            authService.logout("refresh-token");
 
-            when(securityUserMapper.toSecurityUser(any(User.class))).thenReturn(MOCK_SECURITY_USER);
-            when(jwtService.isRefreshToken(anyString())).thenReturn(true);
-            when(jwtService.extractUsername(anyString())).thenReturn("testuser");
-            when(userRepository.findByUsernameIgnoreCase("testuser")).thenReturn(Optional.of(user));
-            when(jwtService.isTokenValid(anyString(), any(SecurityUser.class))).thenReturn(false);
-
-            assertThatThrownBy(() -> authService.refreshToken("invalid-refresh"))
-                    .isInstanceOf(RuntimeException.class)
-                    .hasMessage("Invalid refresh token");
+            verify(refreshTokenService).logout("refresh-token");
         }
     }
 
@@ -415,6 +418,7 @@ class AuthServiceTest {
 
             assertThat(response.message()).contains("successfully reset");
             verify(userRepository).save(user);
+            verify(refreshTokenService).revokeAllForUser(1L);
             assertThat(user.getPasswordHash()).isEqualTo(NEW_ENCODED);
         }
 

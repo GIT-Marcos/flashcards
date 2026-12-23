@@ -6,6 +6,8 @@ import com.cards.api.service.JwtService;
 import com.cards.api.util.TokenType;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.ExpiredJwtException;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -19,6 +21,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Arrays;
+import java.util.Date;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.List;
@@ -42,11 +45,12 @@ class JwtServiceTest {
     private static final String PWD_FINGERPRINT = "fingerprint-abc";
 
     private SecurityUser securityUser;
+    private byte[] keyBytes;
 
     @BeforeEach
     void setUp() {
 
-        byte[] keyBytes = new byte[32];
+        keyBytes = new byte[32];
         Arrays.fill(keyBytes, (byte) 'a');
         String base64Key = Base64.getEncoder().encodeToString(keyBytes);
 
@@ -102,37 +106,6 @@ class JwtServiceTest {
 
             assertThat(claims.getIssuedAt()).isNotNull();
             assertThat(claims.getExpiration()).isAfter(claims.getIssuedAt());
-        }
-    }
-
-    @Nested
-    @DisplayName("generateRefreshToken")
-    class GenerateRefreshToken {
-
-        @Test
-        @DisplayName("should contain REFRESH token type in claims")
-        void shouldContainRefreshType() {
-            String token = jwtService.generateRefreshToken(securityUser);
-            Claims claims = jwtService.extractAllClaims(token);
-
-            assertThat(claims.get("tokenType", String.class)).isEqualTo(TokenType.REFRESH);
-        }
-
-        @Test
-        @DisplayName("should set subject equal to username")
-        void shouldSetSubjectToUsername() {
-            String token = jwtService.generateRefreshToken(securityUser);
-
-            assertThat(jwtService.extractUsername(token)).isEqualTo("testuser");
-        }
-
-        @Test
-        @DisplayName("should contain userId claim")
-        void shouldContainUserId() {
-            String token = jwtService.generateRefreshToken(securityUser);
-            Claims claims = jwtService.extractAllClaims(token);
-
-            assertThat(claims.get("userId", Long.class)).isEqualTo(1L);
         }
     }
 
@@ -228,35 +201,53 @@ class JwtServiceTest {
         }
     }
 
-    // ======================== VALIDATION ========================
+    // ======================== ACCESS TOKEN VALIDATION ========================
 
     @Nested
-    @DisplayName("isTokenValid")
-    class IsTokenValid {
+    @DisplayName("extractAccessTokenUserId")
+    class ExtractAccessTokenUserId {
 
         @Test
-        @DisplayName("should return true for valid token belonging to same user")
-        void shouldReturnTrueForMatchingUser() {
+        @DisplayName("should return userId for a valid ACCESS token")
+        void shouldReturnUserIdForAccessToken() {
             String token = jwtService.generateToken(securityUser);
 
-            boolean valid = jwtService.isTokenValid(token, securityUser);
-
-            assertThat(valid).isTrue();
+            assertThat(jwtService.extractAccessTokenUserId(token)).isEqualTo(1L);
         }
 
         @Test
-        @DisplayName("should return false for valid token belonging to different user")
-        void shouldReturnFalseForDifferentUser() {
-            String token = jwtService.generateToken(securityUser);
+        @DisplayName("should return null for an UNSUBSCRIBE token")
+        void shouldReturnNullForUnsubscribeToken() {
+            String token = jwtService.generateUnsubscribeToken(1L);
 
-            Collection<GrantedAuthority> otherAuthorities = List.of(new SimpleGrantedAuthority("ROLE_USER"));
-            SecurityUser otherUser = new SecurityUser(99L, "other", "other@email.com", "hash", "UTC", otherAuthorities);
-
-            assertThat(jwtService.isTokenValid(token, otherUser)).isFalse();
+            assertThat(jwtService.extractAccessTokenUserId(token)).isNull();
         }
 
         @Test
-        @DisplayName("should throw ExpiredJwtException when token has expired")
+        @DisplayName("should return null for a PASSWORD_RESET token")
+        void shouldReturnNullForResetToken() {
+            String token = jwtService.generatePasswordResetToken(1L, "fingerprint");
+
+            assertThat(jwtService.extractAccessTokenUserId(token)).isNull();
+        }
+
+        @Test
+        @DisplayName("should return null for a signed token without tokenType claim")
+        void shouldReturnNullWhenTokenTypeMissing() {
+            Instant now = clock.instant();
+            String token = Jwts.builder()
+                    .subject("testuser")
+                    .claim("userId", 1L)
+                    .issuedAt(Date.from(now))
+                    .expiration(Date.from(now.plusSeconds(60)))
+                    .signWith(Keys.hmacShaKeyFor(keyBytes), Jwts.SIG.HS256)
+                    .compact();
+
+            assertThat(jwtService.extractAccessTokenUserId(token)).isNull();
+        }
+
+        @Test
+        @DisplayName("should throw ExpiredJwtException when access token has expired")
         void shouldThrowWhenExpired() {
             var props = new ApplicationProperties();
             props.getSecurity().getJwt().setSecretKey(
@@ -267,7 +258,7 @@ class JwtServiceTest {
 
             String token = svc.generateToken(securityUser);
 
-            assertThatThrownBy(() -> svc.isTokenValid(token, securityUser))
+            assertThatThrownBy(() -> svc.extractAccessTokenUserId(token))
                     .isInstanceOf(ExpiredJwtException.class);
         }
     }

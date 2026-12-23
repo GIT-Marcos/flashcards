@@ -29,13 +29,6 @@ public class JwtService {
         this.clock = clock;
     }
 
-    public String generateRefreshToken(SecurityUser securityUser) {
-        Map<String, Object> extraClaims = new HashMap<>();
-        extraClaims.put("tokenType", TokenType.REFRESH);
-        extraClaims.put("userId", securityUser.userId());
-        return buildToken(extraClaims, securityUser, properties.getSecurity().getJwt().getRefreshToken().getExpiration());
-    }
-
     private String buildToken(Map<String, Object> extraClaims, UserDetails userDetails, long expiration) {
         Date now = Date.from(clock.instant());
 
@@ -97,11 +90,17 @@ public class JwtService {
         );
     }
 
-    public boolean isTokenValid(String token, UserDetails userDetails) {
-        final Long tokenUserId = extractUserId(token);
-        final SecurityUser securityUser = (SecurityUser) userDetails;
-
-        return (tokenUserId.equals(securityUser.userId())) && !isTokenExpired(token);
+    /**
+     * Extracts the userId from an access token. Returns {@code null} when the token is valid but is not
+     * an ACCESS token (e.g. unsubscribe or password reset tokens). Signature and expiration are validated
+     * by the parser and result in a {@link io.jsonwebtoken.JwtException} when invalid.
+     */
+    public Long extractAccessTokenUserId(String token) {
+        Claims claims = extractAllClaims(token);
+        if (!TokenType.ACCESS.equals(claims.get("tokenType", String.class))) {
+            return null;
+        }
+        return claims.get("userId", Long.class);
     }
 
     public <T> T extractClaim(String token, Function<Claims, T> claimsResolver) {
@@ -132,10 +131,6 @@ public class JwtService {
         }
     }
 
-    public boolean isRefreshToken(String token) {
-        return isTokenType(token, TokenType.REFRESH);
-    }
-
     public boolean isResetPasswordToken(String token) {
         return isTokenType(token, TokenType.PASSWORD_RESET);
     }
@@ -145,14 +140,6 @@ public class JwtService {
                 .clock(() -> Date.from(clock.instant()))
                 .verifyWith(getSignInKey())
                 .build();
-    }
-
-    private boolean isTokenExpired(String token) {
-        return extractExpiration(token).before(Date.from(clock.instant()));
-    }
-
-    private Date extractExpiration(String token) {
-        return extractClaim(token, Claims::getExpiration);
     }
 
     private SecretKey getSignInKey() {

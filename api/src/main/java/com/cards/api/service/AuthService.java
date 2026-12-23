@@ -47,11 +47,13 @@ public class AuthService {
     private final ApplicationProperties properties;
     private final PendingRegistrationService pendingRegistrationService;
     private final PasswordFingerprintService passwordFingerprintService;
+    private final RefreshTokenService refreshTokenService;
 
     public AuthService(ApplicationEventPublisher eventPublisher, UserRepository userRepository, PasswordEncoder passwordEncoder, JwtService jwtService,
                        AuthenticationManager authenticationManager, SecurityUserMapper securityUserMapper,
                        EmailService emailService, ApplicationProperties properties,
-                       PendingRegistrationService pendingRegistrationService, PasswordFingerprintService passwordFingerprintService) {
+                       PendingRegistrationService pendingRegistrationService, PasswordFingerprintService passwordFingerprintService,
+                       RefreshTokenService refreshTokenService) {
         this.eventPublisher = eventPublisher;
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
@@ -62,6 +64,7 @@ public class AuthService {
         this.properties = properties;
         this.pendingRegistrationService = pendingRegistrationService;
         this.passwordFingerprintService = passwordFingerprintService;
+        this.refreshTokenService = refreshTokenService;
     }
 
     public SignupResponse signup(RegisterRequest request) {
@@ -149,13 +152,14 @@ public class AuthService {
         String newHash = passwordEncoder.encode(request.newPassword());
         user.setPasswordHash(newHash);
         userRepository.save(user);
+        refreshTokenService.revokeAllForUser(user.getId());
 
         return new ResetPasswordResponse(
                 "Your password has been successfully reset. You can now log in with your new password."
         );
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public AuthResponse login(LoginRequest request, String zoneInfo) {
         // 1. Autenticar usando el AuthenticationManager de Spring
         authenticationManager.authenticate(
@@ -169,7 +173,7 @@ public class AuthService {
         // 3. Generar el accessToken con el userId incluido
         SecurityUser securityUser = securityUserMapper.toSecurityUser(user);
         String jwt = jwtService.generateToken(securityUser);
-        String refreshToken = jwtService.generateRefreshToken(securityUser);
+        String refreshToken = refreshTokenService.createSession(user.getId()).rawToken();
 
         // 4. Publicar evento de login (síncrono, pero el listener es asíncrono)
         eventPublisher.publishEvent(new UserLoginEvent(user.getId()));
@@ -183,33 +187,23 @@ public class AuthService {
         return new AuthResponse(jwt, refreshToken, user.getUsername());
     }
 
-    @Transactional(readOnly = true)
     public AuthResponse refreshToken(String refreshToken) {
-        if (refreshToken == null || refreshToken.trim().isEmpty()) {
+        if (refreshToken == null || refreshToken.isBlank()) {
             throw new InvalidRefreshTokenException("Refresh token must not be null or empty");
         }
 
-        if (!jwtService.isRefreshToken(refreshToken)) {
-            throw new InvalidRefreshTokenException("Invalid refresh token");
-        }
+        RefreshTokenService.IssuedRefreshToken issued = refreshTokenService.rotate(refreshToken)
+                .orElseThrow(() -> new InvalidRefreshTokenException("Invalid refresh token"));
 
-        try {
-            final String username = jwtService.extractUsername(refreshToken);
-            var user = userRepository.findByUsernameIgnoreCase(username)
-                    .orElseThrow(() -> new InvalidRefreshTokenException("Invalid refresh token"));
+        User user = userRepository.findById(issued.userId())
+                .orElseThrow(() -> new InvalidRefreshTokenException("Invalid refresh token"));
 
-            SecurityUser securityUser = securityUserMapper.toSecurityUser(user);
+        SecurityUser securityUser = securityUserMapper.toSecurityUser(user);
+        String accessToken = jwtService.generateToken(securityUser);
+        return new AuthResponse(accessToken, issued.rawToken(), user.getUsername());
+    }
 
-            if (jwtService.isTokenValid(refreshToken, securityUser)) {
-                String accessToken = jwtService.generateToken(securityUser);
-                String newRefreshToken = jwtService.generateRefreshToken(securityUser);
-                return new AuthResponse(accessToken, newRefreshToken, user.getUsername());
-            }
-        } catch (InvalidRefreshTokenException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new InvalidRefreshTokenException("Invalid refresh token");
-        }
-        throw new InvalidRefreshTokenException("Invalid refresh token");
+    public void logout(String refreshToken) {
+        refreshTokenService.logout(refreshToken);
     }
 }

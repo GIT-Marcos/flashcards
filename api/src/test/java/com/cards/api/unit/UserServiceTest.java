@@ -9,6 +9,7 @@ import com.cards.api.exception.domain.DuplicatedUserEmailException;
 import com.cards.api.exception.domain.DuplicatedUsernameException;
 import com.cards.api.mapper.UserMapper;
 import com.cards.api.repo.UserRepository;
+import com.cards.api.service.RefreshTokenService;
 import com.cards.api.service.UserService;
 import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.BeforeEach;
@@ -41,6 +42,8 @@ class UserServiceTest {
     private UserMapper mapper;
     @Mock
     private PasswordEncoder passwordEncoder;
+    @Mock
+    private RefreshTokenService refreshTokenService;
 
     private UserService userService;
 
@@ -49,7 +52,7 @@ class UserServiceTest {
 
     @BeforeEach
     void setUp() {
-        userService = new UserService(userRepo, mapper, passwordEncoder);
+        userService = new UserService(userRepo, mapper, passwordEncoder, refreshTokenService);
     }
 
     // ======================== HELPERS ========================
@@ -160,6 +163,7 @@ class UserServiceTest {
             userService.patch(USER_ID, request);
 
             verify(userRepo).save(user);
+            verify(refreshTokenService, never()).revokeAllForUser(any());
         }
 
         @Test
@@ -178,6 +182,7 @@ class UserServiceTest {
             userService.patch(USER_ID, request);
 
             assertThat(user.getPasswordHash()).isEqualTo("newEncodedHash");
+            verify(refreshTokenService).revokeAllForUser(USER_ID);
         }
 
         @Test
@@ -192,6 +197,7 @@ class UserServiceTest {
                     .hasMessage("The current password is required");
 
             verify(passwordEncoder, never()).encode(anyString());
+            verify(refreshTokenService, never()).revokeAllForUser(any());
         }
 
         @Test

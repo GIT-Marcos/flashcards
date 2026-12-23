@@ -110,14 +110,14 @@ class PrometheusEndpointIntegrationTest {
     class PrometheusEndpoint {
 
         @Test
-        @DisplayName("should return 403 without authentication")
+        @DisplayName("should return 401 without authentication")
         void shouldReturn403WithoutAuth() {
             restClient
                 .get()
                 .uri("/actuator/prometheus")
                 .exchange()
                 .expectStatus()
-                .isForbidden();
+                .isUnauthorized();
         }
 
         @Test

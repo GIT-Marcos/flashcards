@@ -196,7 +196,7 @@ class UserControllerTest {
         }
 
         @Test
-        @DisplayName("should return 403 without authentication")
+        @DisplayName("should return 401 without authentication")
         void shouldReturn403() {
             String body = """
                 {
@@ -212,7 +212,7 @@ class UserControllerTest {
             assertThat(mvc.patch().uri("/users/me")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body))
-                .hasStatus(HttpStatus.FORBIDDEN);
+                .hasStatus(HttpStatus.UNAUTHORIZED);
         }
     }
 
@@ -242,10 +242,10 @@ class UserControllerTest {
         }
 
         @Test
-        @DisplayName("should return 403 without authentication")
+        @DisplayName("should return 401 without authentication")
         void shouldReturn403() {
             assertThat(mvc.delete().uri("/users/me"))
-                .hasStatus(HttpStatus.FORBIDDEN);
+                .hasStatus(HttpStatus.UNAUTHORIZED);
         }
     }
 }

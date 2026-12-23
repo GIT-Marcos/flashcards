@@ -167,11 +167,12 @@ la disciplina del flujo vive en las skills.
 - Port: 5433 (mapped from 5432)
 - Credentials: `postgres:password`, DB: `flashcards_db`
 - Migrations: Flyway (check `src/main/resources/db/migration`)
-- V1-V8: shared across all profiles (`db/migration/`)
+- V1-V9: shared across all profiles (`db/migration/`)
     - V1: incluye tabla `pending_registrations` (verificación de email — guarda SHA-256 del token opaco + datos del
       registro pendiente, TTL 24h)
     - V6: seed de datos de prueba (1 usuario `test_user` con 7 decks, ~83 cards, 5 sesiones, ~72 reviews)
     - V8: tabla `user_api_keys` para API keys cifradas de proveedores IA
+    - V9: tabla `refresh_tokens` (refresh tokens opacos hasheados, familias, rotación/revocación, TTL deslizante 7d)
 - V5 uses Flyway placeholders (`${ADMIN_USERNAME}`, `${ADMIN_EMAIL}`, etc.) resolved from each profile's YAML
     - Dev config: ver `.env.example` — variables inyectadas por el IDE vía `.env`
 
@@ -197,8 +198,11 @@ Required for `prod`: `DB_URL`, `DB_USER`, `DB_PASSWORD`, `JWT_SECRET_KEY`, `PWD_
 | `hasRole('ADMIN')` | `/actuator/**` (non-health), `/admin/**`                                                                                     | Admin                                       |
 | `authenticated`    | All other requests                                                                                                           | Users, Decks, Cards, Reviews, Sessions      |
 
-> Refresh token is set as `httpOnly` cookie with `SameSite=None; Secure` (all profiles) — never in response body (
-`@JsonIgnore` on `AuthResponse.refreshToken`).
+> Refresh token is an opaque (non-JWT) random token stored hashed (SHA-256) in `refresh_tokens`, rotated on every
+> refresh and revoked on logout/reset/password change (see ADR-0005). It is set as `httpOnly` cookie with
+> `SameSite=None; Secure` (all profiles) — never in response body (`@JsonIgnore` on `AuthResponse.refreshToken`).
+> Access tokens are JWT with mandatory `tokenType=ACCESS`; invalid/non-access tokens are ignored by the JWT filter.
+> Unauthenticated protected requests return 401 `ProblemDetail`; authenticated without role returns 403 `ProblemDetail`.
 
 ## Auth Controller (`/auth`)
 
@@ -207,11 +211,11 @@ Required for `prod`: `DB_URL`, `DB_USER`, `DB_PASSWORD`, `JWT_SECRET_KEY`, `PWD_
 | `POST` | `/auth/signup`          | `RegisterRequest`       | `SignupResponse` (202)         | `@Valid`: username 4-50 chars, password 8-20 with complexity regex, valid IANA zone. Sends verification email — no account created until confirmation |
 | `GET`  | `/auth/confirm`         | Query param `token`     | HTML page (200)                | Shows "Confirm Email" button (Thymeleaf)                                                                                                              |
 | `POST` | `/auth/confirm`         | Form param `token`      | HTML page (200)                | Validates token (pending row lookup by SHA-256), creates user, shows result page (Thymeleaf)                                                          |
-| `POST` | `/auth/login`           | `LoginRequest`          | `AuthResponse` (200)           | Authenticate via username/password                                                                                                                    |
-| `POST` | `/auth/refresh-token`   | Cookie `refresh_token`  | `AuthResponse` (200)           | Exchange refresh cookie for new token pair                                                                                                            |
-| `POST` | `/auth/logout`          | —                       | `Void` (204)                   | Clears refresh token cookie                                                                                                                           |
+| `POST` | `/auth/login`           | `LoginRequest`          | `AuthResponse` (200)           | Authenticate via username/password; creates a new refresh session family                                                                              |
+| `POST` | `/auth/refresh-token`   | Cookie `refresh_token`  | `AuthResponse` (200)           | Rotates opaque refresh token (strict reuse detection revokes family); 401 clears cookie                                                              |
+| `POST` | `/auth/logout`          | Cookie `refresh_token` (optional) | `Void` (204)        | Revokes current session family and clears refresh cookie (idempotent)                                                                                 |
 | `POST` | `/auth/forgot-password` | `ForgotPasswordRequest` | `ForgotPasswordResponse` (202) | Sends password reset email if account exists. Always returns 202 to avoid user enumeration                                                            |
-| `POST` | `/auth/reset-password`  | `ResetPasswordRequest`  | `ResetPasswordResponse` (200)  | Validates JWT and updates password. Token invalidated after use                                                                                       |
+| `POST` | `/auth/reset-password`  | `ResetPasswordRequest`  | `ResetPasswordResponse` (200)  | Validates JWT, updates password and revokes all user refresh sessions. Token invalidated after use                                                    |
 
 ## User Controller (`/users/me`) — authenticated
 
@@ -367,9 +371,10 @@ The project uses Spring's `ApplicationEventPublisher` with two async events:
 
 - **UserLoginEvent:** Published after successful login. Updates `lastLogin` via JPQL `UPDATE` in `REQUIRES_NEW`
   transaction (runs only if login tx commits).
-- **UserTimeZoneUpdateEvent:** Published by `TimeZoneInterceptor` on `/auth/login`, `/auth/refresh-token`,
-  `/reviews/**`. Validates `Time-Zone` header (IANA), skips if unchanged. Listener validates zone, finds user, and
-  `save()` only if zone actually differs.
+- **UserTimeZoneUpdateEvent:** Published by `TimeZoneInterceptor` on `/reviews/**` (and by `AuthService.login` on
+  `/auth/login`). `/auth/refresh-token` uses a cookie without JWT so the interceptor has no `SecurityContext` there.
+  Validates `Time-Zone` header (IANA), skips if unchanged. Listener validates zone, finds user, and `save()` only if
+  zone actually differs.
 - **Executor pools:** 4 named executors in `AsyncConfig`, all using `LoggingCallerRunsPolicy` (logs pool saturation then
   runs in caller thread).
 

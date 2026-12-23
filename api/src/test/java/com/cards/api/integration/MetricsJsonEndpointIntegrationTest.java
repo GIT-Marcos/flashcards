@@ -119,14 +119,14 @@ class MetricsJsonEndpointIntegrationTest {
     class MetricsListEndpoint {
 
         @Test
-        @DisplayName("should return 403 without authentication")
+        @DisplayName("should return 401 without authentication")
         void shouldReturn403WithoutAuth() {
             restClient
                 .get()
                 .uri("/actuator/metrics")
                 .exchange()
                 .expectStatus()
-                .isForbidden();
+                .isUnauthorized();
         }
 
         @Test
@@ -241,14 +241,14 @@ class MetricsJsonEndpointIntegrationTest {
         }
 
         @Test
-        @DisplayName("should return 403 for single metric without auth")
+        @DisplayName("should return 401 for single metric without auth")
         void shouldReturn403ForSingleMetricWithoutAuth() {
             restClient
                 .get()
                 .uri("/actuator/metrics/flashcards.decks.created.total")
                 .exchange()
                 .expectStatus()
-                .isForbidden();
+                .isUnauthorized();
         }
     }
 }
