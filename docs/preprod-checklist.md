@@ -30,14 +30,12 @@
       `JWT_SECRET_KEY`, `PWD_FINGERPRINT_SECRET`, `ADMIN_USERNAME`, `ADMIN_EMAIL`, `ADMIN_PSW_HASH`,
       `ADMIN_ZONE`, `ALLOWED_ORIGINS`, `MAILEROO_API_KEY`, `MAILEROO_WEBHOOK_SECRET`, `APP_URL`
 - [ ] `/actuator/health` → `UP`; Swagger UI **desactivado**; `/actuator/**` (no-health) exige `ROLE_ADMIN`
-- [ ] Si el cambio toca cifrado de API keys: ensayar la rotación
-      (`API_KEY_ENCRYPTION_SECRET_V2` + `KeyReEncryptionRunner`) en staging antes de prod
 
 ## 4. Dependencias (si el cambio actualiza librerías)
 
 - [ ] `/check-updates --security-only` — sin CVEs críticos o aceptados explícitamente
 
-## 5. Migraciones (si hay `V9__*.sql` o cambios en V1-V8)
+## 5. Migraciones (si hay `V9__*.sql` o cambios en V1-V7)
 
 - [ ] La migración se prueba contra una **copia real de datos de prod** (el seed de V6 y datos existentes
       no rompen las constraints nuevas)

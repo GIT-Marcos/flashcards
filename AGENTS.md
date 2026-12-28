@@ -167,11 +167,10 @@ la disciplina del flujo vive en las skills.
 - Port: 5433 (mapped from 5432)
 - Credentials: `postgres:password`, DB: `flashcards_db`
 - Migrations: Flyway (check `src/main/resources/db/migration`)
-- V1-V9: shared across all profiles (`db/migration/`)
+- V1-V9: shared across all profiles (`db/migration/`) — V8 quedó libre (reservado para la tabla de Agent Tokens, ver ADR-0006)
     - V1: incluye tabla `pending_registrations` (verificación de email — guarda SHA-256 del token opaco + datos del
       registro pendiente, TTL 24h)
     - V6: seed de datos de prueba (1 usuario `test_user` con 7 decks, ~83 cards, 5 sesiones, ~72 reviews)
-    - V8: tabla `user_api_keys` para API keys cifradas de proveedores IA
     - V9: tabla `refresh_tokens` (refresh tokens opacos hasheados, familias, rotación/revocación, TTL deslizante 7d)
 - V5 uses Flyway placeholders (`${ADMIN_USERNAME}`, `${ADMIN_EMAIL}`, etc.) resolved from each profile's YAML
     - Dev config: ver `.env.example` — variables inyectadas por el IDE vía `.env`
@@ -227,21 +226,11 @@ Required for `prod`: `DB_URL`, `DB_USER`, `DB_PASSWORD`, `JWT_SECRET_KEY`, `PWD_
 | `PATCH`  | `/users/me` | `PatchUserRequest` | `UserResponse` | Partial update (all fields optional) |
 | `DELETE` | `/users/me` | —                  | `Void` (204)   | Permanently deletes own account      |
 
-## User API Key Controller (`/users/me/api-keys`) — authenticated
-
-| Method   | Path                         | Request               | Response               | Notes                                  |
-|----------|------------------------------|-----------------------|------------------------|----------------------------------------|
-| `GET`    | `/users/me/api-keys`         | —                     | `List<ApiKeyResponse>` | Key values never exposed               |
-| `POST`   | `/users/me/api-keys`         | `CreateApiKeyRequest` | `ApiKeyResponse` (201) | Encrypted, `409` if duplicate provider |
-| `DELETE` | `/users/me/api-keys/{keyId}` | —                     | `Void` (204)           | Own key only                           |
-
 ## Deck Controller (`/decks`) — authenticated
 
 | Method   | Path              | Request                         | Response                     | Notes                                     |
 |----------|-------------------|---------------------------------|------------------------------|-------------------------------------------|
 | `POST`   | `/decks`          | `CreateDeckRequest`             | `DeckResponse` (201)         | Name max 100 chars                        |
-| `POST`   | `/decks/ai`       | `MultipartFile + @RequestParam` | `AiGenerationResponse` (201) | Generate deck + cards from .txt/.pdf file |
-| `POST`   | `/decks/ai/topic` | `@RequestBody AiTopicRequest`   | `AiGenerationResponse` (201) | Generate deck + cards from topic prompt   |
 | `PATCH`  | `/decks/{deckId}` | `PatchDeckRequest`              | `DeckResponse`               | Update deck name                          |
 | `DELETE` | `/decks/{deckId}` | —                               | `Void` (204)                 | Deletes deck + all cards                  |
 | `GET`    | `/decks`          | `CursorPaginationRequest`       | `Window<DeckResponse>`       | Paginated list of user's decks            |
@@ -252,7 +241,6 @@ Required for `prod`: `DB_URL`, `DB_USER`, `DB_PASSWORD`, `JWT_SECRET_KEY`, `PWD_
 | Method   | Path                           | Request                         | Response                     | Notes                                     |
 |----------|--------------------------------|---------------------------------|------------------------------|-------------------------------------------|
 | `POST`   | `/cards/deck/{deckId}`         | `CreateCardRequest`             | `CardResponse` (201)         | front max 255 chars, back max 5000        |
-| `POST`   | `/cards/ai/deck/{deckId}`      | `MultipartFile + @RequestParam` | `AiGenerationResponse` (201) | Generate cards in existing deck from file |
 | `PATCH`  | `/cards/{cardId}`              | `PatchCardRequest`              | `CardResponse`               | Update front/back                         |
 | `DELETE` | `/cards/{cardId}`              | —                               | `Void` (204)                 | Permanently deletes card                  |
 | `GET`    | `/cards/deck/{deckId}/pending` | `CursorPaginationRequest`       | `Window<CardResponse>`       | Cards due for review in a deck            |
@@ -380,55 +368,6 @@ The project uses Spring's `ApplicationEventPublisher` with two async events:
   zone actually differs.
 - **Executor pools:** 4 named executors in `AsyncConfig`, all using `LoggingCallerRunsPolicy` (logs pool saturation then
   runs in caller thread).
-
-# Key Rotation Procedure
-
-## Purpose
-
-Rotate the `API_KEY_ENCRYPTION_SECRET` master key (AES-256-GCM) if compromised.
-
-## How it works
-
-- `KeyReEncryptionRunner` (`CommandLineRunner`, `@Order(1)`) runs at startup only when `API_KEY_ENCRYPTION_SECRET_V2` is
-  set
-  and differs from the current key.
-- Reads all `UserApiKey` entities → JPA decrypts with V1 (via `AesEncryptionConverter`).
-- Re-encrypts each with V2 (via `EncryptionUtil`) → persists with native SQL (bypasses the JPA converter).
-- Verifies all migrated keys are readable with V2 → aborts startup if verification fails.
-- Uses SQL `updated_at = NOW()` (auditing bypassed intentionally — native update).
-
-## Procedure
-
-1. **Generate new key:**
-   ```powershell
-   openssl rand -base64 32
-   ```
-
-2. **In Render → Environment, add:**
-   ```
-   API_KEY_ENCRYPTION_SECRET_V2 = <new_base64_key>
-   ```
-
-3. **Deploy the app** (code includes `KeyReEncryptionRunner` and `EncryptionUtil`).
-
-4. **On startup**, the runner automatically:
-    - Detects V2 present and different from V1
-    - Re-encrypts all API keys, logs progress per key
-    - Verifies every migrated key by decrypting with V2
-    - Logs: `"Re-encrypted N API keys with V2"` and `"All N migrated keys verified successfully with V2"`
-
-5. **Verify:**
-   ```text
-   GET /actuator/health → UP
-   ```
-
-6. **In Render → Environment:**
-    - Update `API_KEY_ENCRYPTION_SECRET` to the same value as V2
-    - Remove `API_KEY_ENCRYPTION_SECRET_V2`
-    - Deploy or restart
-
-7. **(Optional) Clean up:** Remove `KeyReEncryptionRunner` and `EncryptionUtil` from the codebase.
-   Both are harmless without the V2 env var (logs `"V2 not set — skipping"` and exits).
 
 # Common Issues
 

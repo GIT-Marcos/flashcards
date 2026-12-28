@@ -16,7 +16,6 @@ import com.cards.api.dto.response.UserResponse;
 import com.cards.api.infraestructure.config.Config;
 import com.cards.api.repo.UserRepository;
 import com.cards.api.service.*;
-import com.cards.api.service.ai.AiCardGeneratorService;
 import io.jsonwebtoken.JwtException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -80,8 +79,6 @@ class SecurityBoundaryTest {
     private UserRepository userRepository;
     @MockitoBean
     private VerificationService verificationService;
-    @MockitoBean
-    private AiCardGeneratorService aiCardGeneratorService;
 
     private static final AuthResponse MOCK_AUTH_RESPONSE =
         new AuthResponse("access-token", "refresh-token", "testuser");

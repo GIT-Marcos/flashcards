@@ -1,7 +1,6 @@
 package com.cards.api.smoke;
 
 import com.cards.api.config.AuditConfig;
-import com.cards.api.config.properties.EncryptionProperties;
 import com.cards.api.entity.*;
 import com.cards.api.infraestructure.mother.*;
 import com.cards.api.integration.TestcontainersConfig;
@@ -11,10 +10,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 
@@ -39,7 +36,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * via {@link TestcontainersConfig}.</p>
  */
 @DataJpaTest
-@Import({TestcontainersConfig.class, AuditConfig.class, DatabaseConnectivitySmokeTest.EncryptionConfig.class})
+@Import({TestcontainersConfig.class, AuditConfig.class})
 @DisplayName("Smoke: Database Connectivity")
 class DatabaseConnectivitySmokeTest {
 
@@ -435,10 +432,5 @@ class DatabaseConnectivitySmokeTest {
             assertThat(studySessionRepository.count()).isEqualTo(1);
             assertThat(cardReviewLogRepository.count()).isEqualTo(1);
         }
-    }
-
-    @TestConfiguration(proxyBeanMethods = false)
-    @EnableConfigurationProperties(EncryptionProperties.class)
-    static class EncryptionConfig {
     }
 }

@@ -10,11 +10,6 @@ spring:
   mvc:
     problemdetails:
       enabled: true
-  servlet:
-    multipart:
-      enabled: true
-      max-file-size: 5MB
-      max-request-size: 5MB
 
   # FLYWAY
   flyway:
@@ -65,11 +60,6 @@ application:
     unsubscribe-token-expiration: 2592000000
     # API base URL for unsubscribe link
     api-url: ${API_URL:http://localhost:8080}
-
-# API KEY ENCRYPTION
-api-key:
-  encryption:
-    secret: ${API_KEY_ENCRYPTION_SECRET}
 
 # CORS
 api:

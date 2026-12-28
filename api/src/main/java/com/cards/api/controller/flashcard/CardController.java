@@ -4,11 +4,8 @@ import com.cards.api.dto.SecurityUser;
 import com.cards.api.dto.request.CreateCardRequest;
 import com.cards.api.dto.request.CursorPaginationRequest;
 import com.cards.api.dto.request.PatchCardRequest;
-import com.cards.api.dto.response.AiGenerationResponse;
 import com.cards.api.dto.response.CardResponse;
 import com.cards.api.service.CardService;
-import com.cards.api.service.ai.AiCardGeneratorService;
-import com.cards.api.util.AiProvider;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -20,7 +17,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.multipart.MultipartFile;
 
 @Tag(name = "Cards", description = "Flashcard CRUD and listing within decks")
 @RestController
@@ -28,11 +24,9 @@ import org.springframework.web.multipart.MultipartFile;
 public class CardController {
 
     private final CardService service;
-    private final AiCardGeneratorService aiService;
 
-    public CardController(CardService service, AiCardGeneratorService aiService) {
+    public CardController(CardService service) {
         this.service = service;
-        this.aiService = aiService;
     }
 
     @Operation(summary = "Create a card", description = "Creates a new flashcard in a specified deck.")
@@ -50,34 +44,6 @@ public class CardController {
     ) {
         CardResponse response = service.create(deckId, securityUser.userId(), request);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
-    }
-
-    @Operation(summary = "Generate cards with AI", description = "Extracts text from a .txt or .pdf file and uses AI to generate flashcards in the specified deck.")
-    @ApiResponses({
-        @ApiResponse(responseCode = "201", description = "Cards generated"),
-        @ApiResponse(responseCode = "400", description = "Validation error — ProblemDetail"),
-        @ApiResponse(responseCode = "401", description = "Unauthorized — ProblemDetail"),
-        @ApiResponse(responseCode = "404", description = "Deck or API key not found — ProblemDetail"),
-        @ApiResponse(responseCode = "502", description = "AI generation failed — ProblemDetail")
-    })
-    @PostMapping("/ai/deck/{deckId}")
-    public ResponseEntity<AiGenerationResponse> generateCards(
-        @Parameter(description = "ID of the deck to add cards to", required = true) @PathVariable Long deckId,
-        @Parameter(hidden = true) @AuthenticationPrincipal SecurityUser securityUser,
-        @Parameter(description = "File to extract text from (.txt or .pdf)", required = true) @RequestParam("file") MultipartFile file,
-        @Parameter(description = "AI provider to use", required = true) @RequestParam("provider") AiProvider provider,
-        @Parameter(description = "Model override (required for OpenRouter, optional for others)") @RequestParam(value = "model", required = false) String model
-    ) {
-        try {
-            var response = aiService.generateCardsInDeck(
-                deckId, securityUser.userId(),
-                file.getOriginalFilename(), file.getBytes(),
-                provider, model
-            );
-            return ResponseEntity.status(HttpStatus.CREATED).body(response);
-        } catch (java.io.IOException e) {
-            throw new RuntimeException("Failed to read uploaded file", e);
-        }
     }
 
     @Operation(summary = "Update a card", description = "Updates the front and/or back text of a card.")

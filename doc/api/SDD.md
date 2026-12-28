@@ -53,6 +53,8 @@ a través de la repetición espaciada, expuesta mediante una API que pueda ser c
 * Soporte para cantidades considerables de usuarios (+50).
 * Soporte para varios algoritmos de repetición espaciada.
 * Asistente IA: análisis de sesiones de estudio (previsto para versiones futuras).
+* Integración IA server-side: el sistema no llama a LLMs ni almacena claves de proveedores
+  (decisión vigente en ADR-0006 — toda la IA vive en el agente del usuario vía MCP).
 
 ---
 
@@ -109,7 +111,6 @@ separando responsabilidades de presentación, lógica de negocio y persistencia.
 * **Métricas:** Micrometer + Prometheus.
 * **Templates:** Thymeleaf (emails HTML).
 * **Email:** Maileroo REST API (maileroo-java-sdk 1.0.0) + Spring Retry 2.0.13.
-* **IA:** 5 proveedores (OpenAI, Anthropic, Google, Mistral, OpenRouter) vía REST directo.
 * **Tests:** JUnit 6 (Jupiter), Mockito, TestContainers, MockMvcTester.
 
 ### 5.4 Seguridad de Actuator
@@ -146,7 +147,6 @@ erDiagram
     users ||--o{ decks: posee
     users ||--o{ study_sessions: genera
     users ||--o{ card_review_log: registra
-    users ||--o{ user_api_keys: posee
     users ||--o{ refresh_tokens: posee
     decks ||--o{ cards: contiene
     cards ||--o{ card_review_log: historial
@@ -222,16 +222,6 @@ erDiagram
         timestamptz updated_at
     }
 
-    user_api_keys {
-        bigint id PK
-        bigint user_id FK
-        varchar provider "UK per user, enum: OPENAI|ANTHROPIC|GOOGLE|MISTRAL|OPENROUTER"
-        varchar key_alias
-        text encrypted_key "AES-256-GCM, @JsonIgnore"
-        timestamptz created_at
-        timestamptz updated_at
-    }
-
     refresh_tokens {
         bigint id PK
         uuid family_id "session family, rotated on refresh"
@@ -255,7 +245,6 @@ erDiagram
 | `card_review_log.card_id → cards.id`             | **SET NULL** (preserva histórico) |
 | `card_review_log.user_id → users.id`             | CASCADE                           |
 | `card_review_log.session_id → study_sessions.id` | CASCADE                           |
-| `user_api_keys.user_id → users.id`               | CASCADE                           |
 | `refresh_tokens.user_id → users.id`              | CASCADE                           |
 
 #### Migraciones Flyway
@@ -269,8 +258,10 @@ erDiagram
 | `V5__admin_creation.sql`         | Creación del usuario administrador inicial con placeholders `${ADMIN_USERNAME}`, `${ADMIN_EMAIL}`, `${ADMIN_PSW_HASH}`, `${ADMIN_ZONE}`                                      |
 | `V6__seed_test_user.sql`         | Seed de datos de prueba — crea `test_user` con 7 decks, 83 tarjetas de vocabulario español-inglés, 5 sesiones completas y 72 registros de review con calidades variadas SM-2 |
 | `V7__enable_rls_on_tables.sql`   | Habilita Row-Level Security y políticas permisivas en todas las tablas para compatibilidad con Supabase                                                                      |
-| `V8__user_api_keys.sql`          | Crea tabla `user_api_keys` con FK a `users`, restricción única `(user_id, provider)` e índice                                                                                |
 | `V9__refresh_tokens.sql`         | Crea tabla `refresh_tokens` (familias de refresh tokens opacos hasheados, `family_id`, `expires_at`, `revoked_at`), FK a `users` con CASCADE, índices y RLS                                 |
+
+> El slot `V8` quedó libre tras la retirada de AI Generation (ADR-0006): está reservado para la futura tabla de
+> Agent Tokens. No hay migración de drop — la base se rebasó con libertad total (sin consumidores fuera de dev).
 
 #### Auditoría (BaseEntity)
 
@@ -300,21 +291,11 @@ habilitado via `@EnableJpaAuditing` en `AuditConfig`.
 | PATCH  | `/users/me` | Authenticated | Actualización parcial de los datos del usuario. Si cambia la contraseña, revoca todas sus sesiones. |
 | DELETE | `/users/me` | Authenticated | Eliminación (Account deletion) del usuario autenticado.    |
 
-#### B2. API Keys de Usuario (`/users/me/api-keys`) — Authenticated
-
-| Método | Endpoint                     | Acceso        | Descripción                                                        |
-|--------|------------------------------|---------------|--------------------------------------------------------------------|
-| GET    | `/users/me/api-keys`         | Authenticated | Lista las API keys del usuario (valores nunca expuestos).          |
-| POST   | `/users/me/api-keys`         | Authenticated | Crea una API key cifrada para un proveedor IA. `409` si ya existe. |
-| DELETE | `/users/me/api-keys/{keyId}` | Authenticated | Elimina una API key propia.                                        |
-
 #### C. Gestión de Mazos (`/decks`)
 
 | Método | Endpoint          | Acceso        | Descripción                                                   |
 |--------|-------------------|---------------|---------------------------------------------------------------|
 | POST   | `/decks`          | Authenticated | Crea un nuevo mazo de flashcards.                             |
-| POST   | `/decks/ai`       | Authenticated | Genera un mazo + tarjetas desde archivo .txt/.pdf usando IA.  |
-| POST   | `/decks/ai/topic` | Authenticated | Genera un mazo + tarjetas desde un prompt temático usando IA. |
 | GET    | `/decks`          | Authenticated | Lista todos los mazos del usuario (Paginado).                 |
 | GET    | `/decks/due`      | Authenticated | Lista mazos con tarjetas pendientes de repaso.                |
 | PATCH  | `/decks/{deckId}` | Authenticated | Modifica metadatos de un mazo específico.                     |
@@ -325,7 +306,6 @@ habilitado via `@EnableJpaAuditing` en `AuditConfig`.
 | Método | Endpoint                       | Acceso        | Descripción                                                   |
 |--------|--------------------------------|---------------|---------------------------------------------------------------|
 | POST   | `/cards/deck/{deckId}`         | Authenticated | Crea una tarjeta dentro de un mazo específico.                |
-| POST   | `/cards/ai/deck/{deckId}`      | Authenticated | Genera tarjetas en un mazo existente desde archivo usando IA. |
 | GET    | `/cards/deck/{deckId}`         | Authenticated | Obtiene todas las tarjetas de un mazo (Paginado).             |
 | GET    | `/cards/deck/{deckId}/pending` | Authenticated | Obtiene tarjetas que necesitan revisión hoy.                  |
 | GET    | `/cards/{cardId}`              | Authenticated | Obtiene el detalle de una tarjeta específica.                 |
@@ -352,8 +332,6 @@ habilitado via `@EnableJpaAuditing` en `AuditConfig`.
 | DELETE | `/admin/decks/{deckId}`                  | Admin  | Eliminación forzada de un mazo.                                               |
 | DELETE | `/admin/cards/{cardId}`                  | Admin  | Eliminación forzada de una tarjeta.                                           |
 | POST   | `/admin/users/notifications/{userId}`    | Admin  | Envía manualmente un email de recordatorio de repaso a un usuario específico. |
-| GET    | `/admin/users/{userId}/api-keys`         | Admin  | Lista las API keys de un usuario específico.                                  |
-| DELETE | `/admin/users/{userId}/api-keys/{keyId}` | Admin  | Elimina una API key de un usuario específico.                                 |
 
 #### G. Unsubscribe (Público)
 
@@ -430,8 +408,6 @@ El sistema utiliza un formato estandarizado basado en **ProblemDetail (RFC-9457)
 | Card         | version          | Control de concurrencia optimista mediante `@Version` de JPA. Columna `version INTEGER NOT NULL DEFAULT 0`.                                                                |
 | StudySession | version          | Control de concurrencia optimista mediante `@Version` de JPA. Columna `version INTEGER NOT NULL DEFAULT 0`.                                                                |
 | Deck         | version          | Control de concurrencia optimista mediante `@Version` de JPA. Columna `version INTEGER NOT NULL DEFAULT 0`.                                                                |
-| UserApiKey   | provider         | Enum `AiProvider` (`OPENAI`, `ANTHROPIC`, `GOOGLE`, `MISTRAL`, `OPENROUTER`). Único por usuario (constraint `uk_user_provider`).                                           |
-| UserApiKey   | encryptedKey     | Cifrado con AES-256-GCM vía `AesEncryptionConverter`. Texto plano nunca se almacena. Campo `@JsonIgnore` en response.                                                      |
 
 ### 6.5 Lógica de Negocio
 
@@ -508,16 +484,12 @@ DomainException (abstract)
 ├── DuplicatedUsernameException           → 409 CONFLICT
 ├── DuplicatedDeckException               → 409 CONFLICT
 ├── DuplicatedCardException               → 409 CONFLICT
-├── DuplicatedApiKeyException             → 409 CONFLICT
 ├── InvalidTimeZoneException              → 400 BAD_REQUEST
 ├── InvalidReviewDateException            → 400 BAD_REQUEST
 ├── InvalidRefreshTokenException          → 401 UNAUTHORIZED
 ├── InvalidUnsubscribeTokenException      → 400 BAD_REQUEST
 ├── InvalidResetPasswordTokenException    → 400 BAD_REQUEST
-├── InvalidEmailVerificationException     → 400 BAD_REQUEST
-├── AiGenerationException                 → 502 BAD_GATEWAY
-├── UnsupportedAiProviderException        → 400 BAD_REQUEST
-└── UnsupportedFileTypeException          → 400 BAD_REQUEST
+└── InvalidEmailVerificationException     → 400 BAD_REQUEST
 ```
 
 `GlobalExceptionHandler` captura `DomainException` y mapea automáticamente al `HttpStatus` definido en cada subclase,
@@ -688,40 +660,6 @@ Maileroo envía eventos de delivery a `POST /webhook/maileroo` (endpoint públic
 
 - `GET /users/me` retorna: `{ ..., "notificationsEnabled": true, "sessionThreshold": 30, "startOfDay": 6 }`
 
-- `POST /users/me/api-keys` (`CreateApiKeyRequest`):
-
-| Campo      | Tipo       | Validación  | Descripción                         |
-|------------|------------|-------------|-------------------------------------|
-| `provider` | AiProvider | `@NotNull`  | Proveedor IA (enum)                 |
-| `apiKey`   | String     | `@NotBlank` | Clave API en texto plano (se cifra) |
-
-- `GET /users/me/api-keys` retorna `List<ApiKeyResponse>`:
-
-| Campo       | Tipo       | Descripción       |
-|-------------|------------|-------------------|
-| `id`        | Long       | Identificador     |
-| `provider`  | AiProvider | Proveedor IA      |
-| `keyAlias`  | String     | Alias de la clave |
-| `createdAt` | Instant    | Fecha de creación |
-
-- `POST /decks/ai/topic` (`AiTopicRequest`):
-
-| Campo      | Tipo       | Validación            | Descripción                          |
-|------------|------------|-----------------------|--------------------------------------|
-| `prompt`   | String     | `@NotBlank`, max 2000 | Prompt descriptivo del tema          |
-| `provider` | AiProvider | `@NotNull`            | Proveedor IA                         |
-| `deckName` | String     | `@NotBlank`, max 100  | Nombre del mazo a crear o reutilizar |
-| `model`    | String     | —                     | Modelo (requerido para OpenRouter)   |
-
-- `POST /decks/ai` y `POST /cards/ai/deck/{deckId}` retornan `AiGenerationResponse`:
-
-| Campo            | Tipo                 | Descripción                    |
-|------------------|----------------------|--------------------------------|
-| `deck`           | DeckResponse         | Mazo creado o existente        |
-| `cards`          | List\<CardResponse\> | Tarjetas generadas             |
-| `totalGenerated` | int                  | Cantidad creadas exitosamente  |
-| `totalSkipped`   | int                  | Cantidad omitidas (duplicados) |
-
 #### 6.8.7 Configuración de Pools Asíncronos
 
 El sistema define 4 executors dedicados en `AsyncConfig`:
@@ -814,18 +752,6 @@ Implementado con **Bucket4j** + **Caffeine** mediante `RateLimitingFilter` + `Ra
     3. Spring Security `AuthorizationFilter` — evalúa reglas de acceso por rol; sin autenticación →
        `AuthenticationEntryPoint` 401; sin permiso → `AccessDeniedHandler` 403
 
-#### Cifrado de API Keys de IA
-
-Las API keys de proveedores AI (OpenAI, Anthropic, etc.) se cifran en reposo usando AES-256-GCM:
-
-- **Algoritmo:** AES-256-GCM con IV aleatorio de 12 bytes y tag de 128 bits.
-- **Clave maestra:** `API_KEY_ENCRYPTION_SECRET` — Base64 de 32 bytes, configurada como env var.
-- **Converter JPA:** `AesEncryptionConverter` implementa `AttributeConverter<String, String>` y se aplica
-  automáticamente al campo `encrypted_key` de la entidad `UserApiKey`.
-- **Rotación de clave:** Cuando la clave maestra se compromete, se agrega `API_KEY_ENCRYPTION_SECRET_V2` con la nueva
-  clave. `KeyReEncryptionRunner` re-cifra todos los registros al iniciar y verifica la integridad antes de continuar.
-  El procedimiento detallado está documentado en `AGENTS.md` (Key Rotation Procedure).
-
 ### 7.2 Escalabilidad
 
 - **Stateless Design:** El access token es stateless (JWT); las sesiones de refresh sí tienen estado en
@@ -885,32 +811,30 @@ Las API keys de proveedores AI (OpenAI, Anthropic, etc.) se cifran en reposo usa
 
 ```mermaid
 graph TD
-subgraph Unit[Unit Tests - 21 files]
+subgraph Unit[Unit Tests - 19 files]
 direction LR
 U1[ActiveUsersGaugeTest]
 U2[AdminServiceTest]
-U3[AesEncryptionConverterTest]
-U4[AuthServiceTest]
-U5[CardServiceTest]
+U3[AuthServiceTest]
+U4[CardServiceTest]
+U5[CustomUserDetailServiceTest]
 U6[DeckServiceTest]
 U7[EmailServiceTest]
-U8[EncryptionUtilTest]
-U9[JwtServiceTest]
-U10[KeyReEncryptionRunnerTest]
-U11[NotificationSchedulerTest]
+U8[JwtServiceTest]
+U9[NotificationSchedulerTest]
+U10[PasswordFingerprintServiceTest]
+U11[PendingRegistrationServiceTest]
 U12[RateLimitingFilterTest]
-U13[ReviewServiceTest]
-U14[SessionServiceTest]
-U15[StatsServiceTest]
-U16[TimeZoneInterceptorTest]
-U17[UserApiKeyMapperTest]
-U18[UserApiKeyServiceTest]
-U19[UserServiceTest]
-U20[VerificationServiceTest]
-U21[ai/* (2 files)]
+U13[RefreshTokenServiceTest]
+U14[ReviewServiceTest]
+U15[SessionServiceTest]
+U16[StatsServiceTest]
+U17[TimeZoneInterceptorTest]
+U18[UserServiceTest]
+U19[VerificationServiceTest]
 end
 
-subgraph Controller[Controller Tests - 9 files]
+subgraph Controller[Controller Tests - 8 files]
 direction LR
 C1[CardControllerTest]
 C2[DeckControllerTest]
@@ -920,16 +844,17 @@ C5[UserControllerTest]
 C6[AuthControllerTest]
 C7[AdminControllerTest]
 C8[EmailVerificationControllerTest]
-C9[UserApiKeyControllerTest]
 end
 
-subgraph Security[Security Tests - 2 files]
+subgraph Security[Security Tests - 4 files]
 direction LR
 S1[SecurityBoundaryTest]
 S2[JwtAuthenticationFilterTest]
+S3[RateLimitingFilterIntegrationTest]
+S4[RateLimitingFilterEvictionTest]
 end
 
-subgraph Integration[Integration Tests - 14 files]
+subgraph Integration[Integration Tests - 16 files]
 direction LR
 I1[AsyncUserLoginEventIntegrationTest]
 I2[AsyncUserTimeZoneUpdateEventIntegrationTest]
@@ -942,9 +867,11 @@ I8[DeckDataIntegrationTest]
 I9[StudySessionDataIntegrationTest]
 I10[StudySessionVersionDataIntegrationTest]
 I11[UserDataIntegrationTest]
-I12[UserApiKeyDataIntegrationTest]
-I13[ReviewServiceTransactionIntegrationTest]
-I14[SessionServiceTransactionIntegrationTest]
+I12[DeletionCascadeDataIntegrationTest]
+I13[PendingRegistrationDataIntegrationTest]
+I14[RefreshTokenDataIntegrationTest]
+I15[ReviewServiceTransactionIntegrationTest]
+I16[SessionServiceTransactionIntegrationTest]
 end
 
 subgraph Smoke[Smoke Tests - 4 files]
@@ -969,10 +896,10 @@ V1 --> U1
 
 | Tipo                     | Cantidad | Propósito                                                              |
 |--------------------------|----------|------------------------------------------------------------------------|
-| Unit Tests               | 21       | Cobertura de servicios, filtros, utilidades y AI con JUnit 6 + Mockito |
-| Controller Tests (Slice) | 9        | MockMvcTester con AssertJ, seguridad y serialización                   |
-| Security Tests           | 2        | Filtros JWT y límites de acceso (MockMvcTester / Mockito)              |
-| Integration Tests        | 14       | TestContainers para datos, concurrencia, transacciones y endpoints     |
+| Unit Tests               | 19       | Cobertura de servicios, filtros y utilidades con JUnit 6 + Mockito     |
+| Controller Tests (Slice) | 8        | MockMvcTester con AssertJ, seguridad y serialización                   |
+| Security Tests           | 4        | Filtros JWT, límites de acceso y evicción (MockMvcTester / Mockito)    |
+| Integration Tests        | 16       | TestContainers para datos, concurrencia, transacciones y endpoints     |
 | Smoke Tests              | 4        | Carga de contexto, conectividad BD, seguridad y migraciones Flyway     |
 | Util Tests               | 1        | Pruebas de utilidades (TimeZoneUtils)                                  |
 
@@ -999,9 +926,7 @@ V1 --> U1
 * **Futuras Mejoras:**
     * CI/CD con GitHub Actions (compilación, tests, análisis de seguridad).
     * Exportación a PDF.
-    * Integración con IA para generar preguntas.
     * Exportar-importar decks.
-    * Asistente IA: análisis de sesiones y creación automática de tarjetas.
     * Notificaciones:
         * Dead-letter queue en DB para tracking de envíos permanentemente fallidos.
         * Circuit Breaker (Resilience4j) para prevenir saturación del API rate limit de Maileroo.
@@ -1139,7 +1064,7 @@ V1 --> U1
 | 1 | `server.forward-headers-strategy: native` | Habilita `RemoteIpValve` de Tomcat: IP del cliente derivada derecha→izquierda con lista de proxies confiables (`internal-proxies`). |
 | 2 | Eliminado `getClientIp()`                 | `RateLimitingFilter` consume `request.getRemoteAddr()`; se elimina el parsing manual del primer valor de XFF (spoofeable).          |
 | 3 | Test de regresión                         | El test de XFF se invierte: el header debe ser ignorado (misma `remoteAddr` + XFF rotativos → mismo bucket → 429).                  |
-| 4 | EC-009 documentado                        | Edge case del modelo de confianza (regex `internal-proxies`) agregado a §13.                                                        |
+| 4 | EC-008 documentado                        | Edge case del modelo de confianza (regex `internal-proxies`) agregado a §13.                                                        |
 
 ### 11.13 Refresh Tokens Rotativos con Sesiones en Servidor
 
@@ -1162,6 +1087,24 @@ V1 --> U1
 | 4 | Forgot-password 202 incondicional | El fallo de envío se loguea y se devuelve el mismo 202 genérico (persiste timing side-channel residual). |
 | 5 | JWT fail-fast | `JWT_SECRET_KEY` se valida al arrancar (Base64 válido y ≥32 bytes) y se cachea como `SecretKey`. |
 | 6 | Timezone refresh | `/auth/refresh-token` deja de estar registrado en `TimeZoneInterceptor`; la zona se actualiza en login y `/reviews/**`, y el front avisa al usuario. |
+
+### 11.15 Retirada de AI Generation server-side
+
+El sistema deja de integrar IA server-side (endpoints de generación, proveedores LLM, claves de proveedor cifradas,
+parsing de PDF y secretos en configs). La dirección vigente es ADR-0006: toda la IA vive en el agente del usuario,
+que accede vía MCP con Agent Tokens. ADR-0001 se borra (el histórico queda en git) y el slot de migración V8 queda
+libre para la futura tabla `agent_tokens`.
+
+| # | Cambio | Descripción |
+|---|--------|-------------|
+| 1 | Endpoints IA eliminados | `POST /decks/ai`, `POST /decks/ai/topic` y `POST /cards/ai/deck/{deckId}` desaparecen (404). |
+| 2 | Módulo IA eliminado | Orquestador `AiCardGeneratorService`, interfaz `AiClient`, factory y los 5 proveedores (OpenAI, Anthropic, Google, Mistral, OpenRouter), DTOs (`AiTopicRequest`, `AiGenerationResponse`) y excepciones (`AiGenerationException`, `UnsupportedAiProviderException`, `UnsupportedFileTypeException`). |
+| 3 | Claves de proveedor eliminadas | `UserApiKey` (entity/repo/service/mapper), `UserApiKeyController` y `AdminApiKeyController`, cifrado AES-256-GCM (`AesEncryptionConverter`, `EncryptionUtil`, `EncryptionProperties`) y `KeyReEncryptionRunner`. |
+| 4 | Parsing de PDF eliminado | `FileParserService` y la dependencia `org.apache.pdfbox:pdfbox` (única consumidora del parser). |
+| 5 | Configs limpias | `api-key.encryption.secret` fuera de `application.yaml` (main/test), `API_KEY_ENCRYPTION_SECRET(_V2)` fuera de `.env.example` y `render.yaml`; bloque `servlet.multipart` (solo lo usaban los endpoints IA); `docker-compose.yml` no referenciaba el secreto. |
+| 6 | Migración V8 eliminada | `V8__user_api_keys.sql` fuera del classpath; la DB dev se resetea (no hay consumidores fuera de dev). V1-V7 + V9 coherentes. |
+| 7 | Tests | Eliminados los tests del módulo IA, claves y cifrado (unit `ai/*`, `UserApiKey*`, `KeyReEncryptionRunnerTest`, `EncryptionUtilTest`, `AesEncryptionConverterTest`, controller e integración de datos); actualizados `DeckControllerTest`, `CardControllerTest`, `SecurityBoundaryTest`, `JpaTestConfig` y smoke. |
+| 8 | Docs | ADR-0001 borrado; `GLOSSARY.md` sin "AI Generation"/"API Key"; AGENTS.md sin Key Rotation Procedure, endpoints IA ni descripción de V8; SDD sincronizado (§4.2, §5.3, §6.1, §6.2, §6.4, §6.5.1, §6.8.6, §7.1, §8, §10, §13). |
 
 ---
 
@@ -1189,9 +1132,8 @@ toleradas. Se actualiza cuando se descubren nuevos edge cases o cuando cambia la
 | EC-003 | `SessionService`        | Reuso de sesión depende de `sessionThreshold` (minutos) + accounting day. Si el usuario cruza medianoche en su zona horaria, se crea sesión nueva aunque haya reviews recientes | La lógica de reuso verifica que el último `CardReviewLog` esté dentro del `sessionThreshold` **y** en el mismo accounting day (offset por `user.startOfDay` en su IANA timezone). | Dos sesiones para un mismo bloque de estudio continuo si cruza medianoche.                                       | **Sí** — Diseño intencional para separar días de estudio. Permite métricas diarias limpias.                                                                                          | `SessionService.isSessionActive()` verifica ambos criterios. El `startOfDay` del usuario controla el offset.                                                                                                    |
 | EC-004 | `MailerooClient`        | Webhook `failed` resetea `lastNotificationSent` a `null`; el scheduler re-envía al usuario en la próxima ejecución horaria                                                      | Al recibir un evento `failed` en `POST /webhook/maileroo`, se revierte el timestamp de notificación para que el scheduler no asuma que el email fue enviado exitosamente.         | El usuario puede recibir un email duplicado si el primer envío falló después de haber sido marcado como enviado. | **Sí** — Comportamiento intencional. Es preferible un email duplicado a uno perdido.                                                                                                 | Webhook controller resetea `lastNotificationSent = null`. El scheduler re-evaluate en la próxima ejecución (`NOTIFY_CRON`).                                                                                     |
 | EC-005 | `AuthService`           | Rate limiting en endpoints de auth (login, register, refresh-token, logout). Límites configurables en `application.yaml` bajo `rate-limiter`                                    | Protección contra brute force y abuso de tokens. Bucket4j en cache Caffeine acotado (`maximumSize` + `expireAfterAccess`).                                                        | Requests que exceden el límite reciben HTTP 429 Too Many Requests.                                               | **Sí** — Protección contra ataques. Los límites son configurables por perfil.                                                                                                        | `RateLimitingFilter` se ejecuta antes de `JwtAuthenticationFilter` en la cadena de seguridad. Configurable por endpoint. IP del cliente resuelta por `RemoteIpValve` (sin confianza en el primer valor de XFF). |
-| EC-006 | `KeyReEncryptionRunner` | Si `API_KEY_ENCRYPTION_SECRET_V2` está presente pero la verificación post-re-encrypt falla, la app **no arranca**                                                               | La verificación descifra cada key migrada con V2 y compara con el valor original. Si alguna falla, se aborta para prevenir datos corruptos en producción.                         | La aplicación falla al iniciar con un error explícito en logs.                                                   | **No tolerado** — Aborto intencional. Preferir no arrancar que servir con datos cifrados ilegibles.                                                                                  | `KeyReEncryptionRunner` verifica cada key migrada. Si falla, lanza excepción y Spring Boot no completa el arranque.                                                                                             |
-| EC-007 | `TimeZoneInterceptor`   | Header `Time-Zone` inválido (no IANA) se ignora silenciosamente; la zona del usuario no se actualiza                                                                            | `TimeZoneInterceptor` valida el header contra `ZoneId.of()`. Si lanza `DateTimeException`, se descarta el header y se usa la zona existente del usuario.                          | La request procede con la zona horaria previamente configurada. No hay error visible.                            | **Sí** — Fallback a zona existente. No rompe la request. Evita 400s por headers malformados.                                                                                         | `TimeZoneInterceptor` valida y descarta silenciosamente. Aplica en `/reviews/**`; `/auth/login` lo gestiona `AuthService`. `/auth/refresh-token` ya no está registrado en el interceptor (la zona se actualiza al re-login; el front lo avisa). |
-| EC-008 | SM-2                    | Quality < 3 (fail) resetea `repetitionCount` a 0 pero `EF` se actualiza normalmente                                                                                             | Diseño del algoritmo SM-2 original (Wozniak, 1987). Un fallo reinicia el conteo de repeticiones pero ajusta el factor de dificultad.                                              | La tarjeta vuelve a intervalos cortos (1 día) pero con un EF que refleja la dificultad percibida.                | **Sí** — Comportamiento estándar del algoritmo SM-2. No es un bug.                                                                                                                   | Fórmula SM-2: `EF' = EF + (0.1 - (5-q)*(0.08 + (5-q)*0.02))`, clamped a mínimo 1.3. Fail path: `intervalDays = 1`, `repetitionCount = 0`.                                                                       |
-| EC-009 | `RateLimitingFilter`    | Si `internal-proxies` no matchea la IP del proxy de Render, `getRemoteAddr()` retorna la IP del LB para todos los usuarios                                                      | El `RemoteIpValve` solo procesa XFF cuando el peer TCP es un proxy confiable según el regex (`server.tomcat.remoteip.internal-proxies`).                                          | Todos los clientes comparten un único bucket por endpoint (límite semi-global en `/auth/**`).                    | **No** — Fallo de disponibilidad; debe detectarse en el checklist post-deploy.                                                                                                       | Checklist post-deploy: si todos los usuarios colapsan en el mismo límite, obtener el rango del LB (access log de Tomcat) y ajustar `server.tomcat.remoteip.internal-proxies`.                                   |
-| EC-010 | `AuthService.forgotPassword` | Cuenta existente puede tardar más en responder que una inexistente (timing side-channel) | El envío del email es síncrono con reintentos (`mailRetryTemplate`) para cuentas existentes; una cuenta inexistente devuelve 202 de inmediato. | Un atacante podría inferir que un email está registrado por la latencia. | **Sí** — Trade-off aceptado al mantener el envío síncrono; la respuesta y el status son idénticos (202 genérico). | Envío async (`@Async("mailExecutor")`) o latencia artificial son posibles mitigaciones futuras. |
-| EC-011 | `AuthService.signup` | Signup con un pending ajeno no lo sobrescribe ni revela su existencia | Si hay pending activo para el email o username pero los datos no coinciden (email+username+password), se devuelve 202 genérico sin modificar nada. | El usuario legítimo puede necesitar una nueva cuenta con otro username hasta que el pending expire (24h). | **Sí** — Previene pre-hijacking y enumeration. El reenvío legítimo requiere coincidencia exacta de datos. | `deleteExpiredBefore` limpia pendientes expirados en el siguiente signup. |
+| EC-006 | `TimeZoneInterceptor`   | Header `Time-Zone` inválido (no IANA) se ignora silenciosamente; la zona del usuario no se actualiza                                                                            | `TimeZoneInterceptor` valida el header contra `ZoneId.of()`. Si lanza `DateTimeException`, se descarta el header y se usa la zona existente del usuario.                          | La request procede con la zona horaria previamente configurada. No hay error visible.                            | **Sí** — Fallback a zona existente. No rompe la request. Evita 400s por headers malformados.                                                                                         | `TimeZoneInterceptor` valida y descarta silenciosamente. Aplica en `/reviews/**`; `/auth/login` lo gestiona `AuthService`. `/auth/refresh-token` ya no está registrado en el interceptor (la zona se actualiza al re-login; el front lo avisa). |
+| EC-007 | SM-2                    | Quality < 3 (fail) resetea `repetitionCount` a 0 pero `EF` se actualiza normalmente                                                                                             | Diseño del algoritmo SM-2 original (Wozniak, 1987). Un fallo reinicia el conteo de repeticiones pero ajusta el factor de dificultad.                                              | La tarjeta vuelve a intervalos cortos (1 día) pero con un EF que refleja la dificultad percibida.                | **Sí** — Comportamiento estándar del algoritmo SM-2. No es un bug.                                                                                                                   | Fórmula SM-2: `EF' = EF + (0.1 - (5-q)*(0.08 + (5-q)*0.02))`, clamped a mínimo 1.3. Fail path: `intervalDays = 1`, `repetitionCount = 0`.                                                                       |
+| EC-008 | `RateLimitingFilter`    | Si `internal-proxies` no matchea la IP del proxy de Render, `getRemoteAddr()` retorna la IP del LB para todos los usuarios                                                      | El `RemoteIpValve` solo procesa XFF cuando el peer TCP es un proxy confiable según el regex (`server.tomcat.remoteip.internal-proxies`).                                          | Todos los clientes comparten un único bucket por endpoint (límite semi-global en `/auth/**`).                    | **No** — Fallo de disponibilidad; debe detectarse en el checklist post-deploy.                                                                                                       | Checklist post-deploy: si todos los usuarios colapsan en el mismo límite, obtener el rango del LB (access log de Tomcat) y ajustar `server.tomcat.remoteip.internal-proxies`.                                   |
+| EC-009 | `AuthService.forgotPassword` | Cuenta existente puede tardar más en responder que una inexistente (timing side-channel) | El envío del email es síncrono con reintentos (`mailRetryTemplate`) para cuentas existentes; una cuenta inexistente devuelve 202 de inmediato. | Un atacante podría inferir que un email está registrado por la latencia. | **Sí** — Trade-off aceptado al mantener el envío síncrono; la respuesta y el status son idénticos (202 genérico). | Envío async (`@Async("mailExecutor")`) o latencia artificial son posibles mitigaciones futuras. |
+| EC-010 | `AuthService.signup` | Signup con un pending ajeno no lo sobrescribe ni revela su existencia | Si hay pending activo para el email o username pero los datos no coinciden (email+username+password), se devuelve 202 genérico sin modificar nada. | El usuario legítimo puede necesitar una nueva cuenta con otro username hasta que el pending expire (24h). | **Sí** — Previene pre-hijacking y enumeration. El reenvío legítimo requiere coincidencia exacta de datos. | `deleteExpiredBefore` limpia pendientes expirados en el siguiente signup. |

@@ -72,14 +72,6 @@
             <optional>true</optional>
         </dependency>
 
-        <!-- ========== PDF PARSING ========== -->
-
-        <dependency>
-            <groupId>org.apache.pdfbox</groupId>
-            <artifactId>pdfbox</artifactId>
-            <version>3.0.3</version>
-        </dependency>
-
         <!-- ========== RATE LIMITING ========== -->
 
         <dependency>

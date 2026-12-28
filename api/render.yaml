@@ -62,7 +62,3 @@ services:
         sync: false
       - key: API_URL
         sync: false
-
-      # ── Encryption ──
-      - key: API_KEY_ENCRYPTION_SECRET
-        sync: false

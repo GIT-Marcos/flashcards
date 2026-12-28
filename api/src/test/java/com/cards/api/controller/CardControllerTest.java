@@ -13,7 +13,6 @@ import com.cards.api.security.SecurityConfig;
 import com.cards.api.service.CardService;
 import com.cards.api.service.CustomUserDetailService;
 import com.cards.api.service.JwtService;
-import com.cards.api.service.ai.AiCardGeneratorService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -54,8 +53,6 @@ class CardControllerTest {
     private CustomUserDetailService customUserDetailService;
     @MockitoBean
     private UserRepository userRepository;
-    @MockitoBean
-    private AiCardGeneratorService aiCardGeneratorService;
 
     private static final Long USER_ID = 1L;
     private static final Long DECK_ID = 10L;

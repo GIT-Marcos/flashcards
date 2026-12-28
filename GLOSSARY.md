@@ -68,12 +68,20 @@ _Avoid_: medianoche, día natural
 Fracción de **Reviews** de una **Session** con **Quality** de 3 o más.
 _Avoid_: porcentaje de éxito, precisión
 
-## Generación con IA
+## Acceso por agente
 
-**AI Generation (generación IA)**:
-Creación de un **Deck** o de **Cards** a partir de un archivo o de un prompt temático, mediante un proveedor de IA.
-_Avoid_: autogeneración, importación
+**Agent (agente)**:
+Software de IA controlado por el usuario que actúa sobre sus **Decks** y **Cards** a través del **MCP Server**.
+_Avoid_: asistente, bot, cliente IA
 
-**API Key (clave de proveedor)**:
-Credencial cifrada, única por usuario y proveedor, que autoriza la **AI Generation**.
-_Avoid_: token, secreto
+**Agent Token (token de agente)**:
+Credencial opaca, hasheada y revocable, única por usuario, con la que un **Agent** se autentica ante el **MCP Server**.
+_Avoid_: PAT, token personal, clave
+
+**MCP Server (servidor MCP)**:
+Componente de la API que expone **Tools** a los **Agents** mediante el Model Context Protocol.
+_Avoid_: gateway de IA, integración IA
+
+**Tool (herramienta)**:
+Operación (crear, listar, modificar o borrar **Decks**/**Cards**) que el **MCP Server** pone a disposición de un **Agent**.
+_Avoid_: función, comando, skill

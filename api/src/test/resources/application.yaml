@@ -28,12 +28,6 @@ api:
   cors:
     allowed-origins: http://localhost:5173
 
-api-key:
-  encryption:
-    # AES-256 key (32 bytes), Base64-encoded. Must be valid for AesEncryptionConverter.
-    # Generate with: openssl rand -base64 32
-    secret: ${API_KEY_ENCRYPTION_SECRET:MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=}
-
 maileroo:
   api-key: test-maileroo-api-key
   webhook-secret: test-maileroo-webhook-secret
