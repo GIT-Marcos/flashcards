@@ -7,6 +7,7 @@ import com.cards.api.controller.flashcard.CardController;
 import com.cards.api.controller.flashcard.DeckController;
 import com.cards.api.controller.flashcard.ReviewController;
 import com.cards.api.controller.flashcard.SessionController;
+import com.cards.api.controller.user.AgentTokenController;
 import com.cards.api.controller.user.UserController;
 import com.cards.api.controller.verification.EmailVerificationController;
 import com.cards.api.dto.SecurityUser;
@@ -42,6 +43,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
     AuthController.class,
     AdminController.class,
     UserController.class,
+    AgentTokenController.class,
     DeckController.class,
     CardController.class,
     ReviewController.class,
@@ -61,6 +63,8 @@ class SecurityBoundaryTest {
     private AdminService adminService;
     @MockitoBean
     private UserService userService;
+    @MockitoBean
+    private AgentTokenService agentTokenService;
     @MockitoBean
     private CardService cardService;
     @MockitoBean
@@ -263,6 +267,44 @@ class SecurityBoundaryTest {
             when(userService.getCurrent(1L)).thenReturn(null);
 
             assertThat(mvc.get().uri("/users/me")
+                .with(user(securityUser("testuser", "USER"))))
+                .hasStatus(HttpStatus.OK);
+        }
+
+        @Test
+        @DisplayName("POST /users/me/agent-tokens should return 401 without authentication")
+        void agentTokensCreateRequiresAuth() {
+            var result = assertThat(mvc.post().uri("/users/me/agent-tokens")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {
+                        "name": "Claude Code"
+                    }
+                    """));
+            result.hasStatus(HttpStatus.UNAUTHORIZED);
+            result.bodyJson().extractingPath("$.title").asString().isEqualTo("Authentication Required");
+        }
+
+        @Test
+        @DisplayName("GET /users/me/agent-tokens should return 401 without authentication")
+        void agentTokensListRequiresAuth() {
+            assertThat(mvc.get().uri("/users/me/agent-tokens"))
+                .hasStatus(HttpStatus.UNAUTHORIZED);
+        }
+
+        @Test
+        @DisplayName("DELETE /users/me/agent-tokens/1 should return 401 without authentication")
+        void agentTokensRevokeRequiresAuth() {
+            assertThat(mvc.delete().uri("/users/me/agent-tokens/1"))
+                .hasStatus(HttpStatus.UNAUTHORIZED);
+        }
+
+        @Test
+        @DisplayName("GET /users/me/agent-tokens should return 200 with authenticated SecurityUser")
+        void agentTokensWithAuth() {
+            when(agentTokenService.list(1L)).thenReturn(List.of());
+
+            assertThat(mvc.get().uri("/users/me/agent-tokens")
                 .with(user(securityUser("testuser", "USER"))))
                 .hasStatus(HttpStatus.OK);
         }

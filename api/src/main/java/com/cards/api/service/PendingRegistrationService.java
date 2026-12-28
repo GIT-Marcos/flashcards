@@ -3,19 +3,16 @@ package com.cards.api.service;
 import com.cards.api.config.properties.ApplicationProperties;
 import com.cards.api.entity.PendingRegistration;
 import com.cards.api.repo.PendingRegistrationRepository;
+import com.cards.api.util.Sha256Utils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Base64;
-import java.util.HexFormat;
 import java.util.Optional;
 
 @Service
@@ -46,7 +43,7 @@ public class PendingRegistrationService {
         secureRandom.nextBytes(tokenBytes);
         String rawToken = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes);
 
-        String tokenHash = sha256Hex(rawToken);
+        String tokenHash = Sha256Utils.sha256Hex(rawToken);
 
         Instant expiresAt = now.plusMillis(properties.getSecurity().getVerificationTokenExpiration());
 
@@ -79,29 +76,19 @@ public class PendingRegistrationService {
         String rawToken = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes);
 
         Instant now = clock.instant();
-        pending.setTokenHash(sha256Hex(rawToken));
+        pending.setTokenHash(Sha256Utils.sha256Hex(rawToken));
         pending.setExpiresAt(now.plusMillis(properties.getSecurity().getVerificationTokenExpiration()));
         repository.save(pending);
         return rawToken;
     }
 
     public Optional<PendingRegistration> findValidByToken(String rawToken) {
-        String tokenHash = sha256Hex(rawToken);
+        String tokenHash = Sha256Utils.sha256Hex(rawToken);
         return repository.findByTokenHash(tokenHash)
                 .filter(p -> p.getExpiresAt().isAfter(clock.instant()));
     }
 
     public void delete(PendingRegistration pending) {
         repository.delete(pending);
-    }
-
-    private String sha256Hex(String value) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest(value.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 not available", e);
-        }
     }
 }

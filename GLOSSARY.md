@@ -75,7 +75,7 @@ Software de IA controlado por el usuario que actúa sobre sus **Decks** y **Card
 _Avoid_: asistente, bot, cliente IA
 
 **Agent Token (token de agente)**:
-Credencial opaca, hasheada y revocable, única por usuario, con la que un **Agent** se autentica ante el **MCP Server**.
+Credencial opaca, hasheada y revocable, propiedad del usuario (hasta 5 activas a la vez), con la que un **Agent** se autentica ante el **MCP Server**.
 _Avoid_: PAT, token personal, clave
 
 **MCP Server (servidor MCP)**:

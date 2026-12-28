@@ -246,6 +246,7 @@ erDiagram
 | `card_review_log.user_id → users.id`             | CASCADE                           |
 | `card_review_log.session_id → study_sessions.id` | CASCADE                           |
 | `refresh_tokens.user_id → users.id`              | CASCADE                           |
+| `agent_tokens.user_id → users.id`                | CASCADE                           |
 
 #### Migraciones Flyway
 
@@ -258,10 +259,11 @@ erDiagram
 | `V5__admin_creation.sql`         | Creación del usuario administrador inicial con placeholders `${ADMIN_USERNAME}`, `${ADMIN_EMAIL}`, `${ADMIN_PSW_HASH}`, `${ADMIN_ZONE}`                                      |
 | `V6__seed_test_user.sql`         | Seed de datos de prueba — crea `test_user` con 7 decks, 83 tarjetas de vocabulario español-inglés, 5 sesiones completas y 72 registros de review con calidades variadas SM-2 |
 | `V7__enable_rls_on_tables.sql`   | Habilita Row-Level Security y políticas permisivas en todas las tablas para compatibilidad con Supabase                                                                      |
+| `V8__agent_tokens.sql`           | Crea tabla `agent_tokens` (Agent Tokens opacos del agente IA: `name`, `token_hash` único, `last_used_at` nullable, `revoked_at` nullable; sin scopes/expiry), FK a `users` con CASCADE, índice por `user_id` y RLS |
 | `V9__refresh_tokens.sql`         | Crea tabla `refresh_tokens` (familias de refresh tokens opacos hasheados, `family_id`, `expires_at`, `revoked_at`), FK a `users` con CASCADE, índices y RLS                                 |
 
-> El slot `V8` quedó libre tras la retirada de AI Generation (ADR-0006): está reservado para la futura tabla de
-> Agent Tokens. No hay migración de drop — la base se rebasó con libertad total (sin consumidores fuera de dev).
+> El slot `V8` quedó libre tras la retirada de AI Generation (ADR-0006) y fue reutilizado directamente para la tabla
+> `agent_tokens`. No hay migración de drop — la base se rebasó con libertad total (sin consumidores fuera de dev).
 
 #### Auditoría (BaseEntity)
 
@@ -290,6 +292,14 @@ habilitado via `@EnableJpaAuditing` en `AuditConfig`.
 | GET    | `/users/me` | Authenticated | Obtiene la información del perfil del usuario autenticado. |
 | PATCH  | `/users/me` | Authenticated | Actualización parcial de los datos del usuario. Si cambia la contraseña, revoca todas sus sesiones. |
 | DELETE | `/users/me` | Authenticated | Eliminación (Account deletion) del usuario autenticado.    |
+
+#### B.2 Credenciales del agente IA (`/users/me/agent-tokens`) — ADR-0006
+
+| Método | Endpoint                            | Acceso        | Descripción                                                                                                                                              |
+|--------|-------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------|
+| POST   | `/users/me/agent-tokens`            | Authenticated | Crea un Agent Token con nombre y devuelve `{token, id, name, createdAt}`. El valor opaco (`fat_` + 32 bytes aleatorios, guardado como SHA-256) se muestra una sola vez. Máximo 5 tokens activos por usuario: el 6º POST falla con 409. |
+| GET    | `/users/me/agent-tokens`            | Authenticated | Lista los tokens activos (no revocados) del usuario: `{id, name, createdAt, lastUsedAt}`. Nunca incluye el valor del token ni su hash.                    |
+| DELETE | `/users/me/agent-tokens/{tokenId}`  | Authenticated | Revoca el token (idempotente, 204). Id desconocido o de otro usuario → 404 genérico.                                                                      |
 
 #### C. Gestión de Mazos (`/decks`)
 
