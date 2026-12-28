@@ -144,10 +144,10 @@ class SessionControllerTest {
         }
 
         @Test
-        @DisplayName("should return 403 without authentication")
+        @DisplayName("should return 401 without authentication")
         void shouldReturn403() {
             assertThat(mvc.get().uri("/sessions/stats"))
-                .hasStatus(HttpStatus.FORBIDDEN);
+                .hasStatus(HttpStatus.UNAUTHORIZED);
         }
     }
 }

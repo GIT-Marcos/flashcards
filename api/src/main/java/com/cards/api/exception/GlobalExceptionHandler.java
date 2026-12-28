@@ -20,6 +20,7 @@ import org.springframework.web.bind.MissingRequestCookieException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 
 import java.net.URI;
 import java.util.stream.Collectors;
@@ -74,7 +75,7 @@ public class GlobalExceptionHandler {
             pd.setDetail("The access token is missing or invalid.");
         } else {
             pd.setTitle("Authentication Error");
-            pd.setDetail(ex.getMessage());
+            pd.setDetail("Authentication failed.");
         }
 
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(pd);
@@ -132,6 +133,19 @@ public class GlobalExceptionHandler {
         return ResponseEntity.badRequest().body(pd);
     }
 
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ProblemDetail> handleHttpMessageNotReadableException(HttpMessageNotReadableException ex,
+                                                                               HttpServletRequest request) {
+        log.warn("Malformed request body: {} - URI: {}", ex.getMessage(), request.getRequestURI());
+
+        ProblemDetail pd = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Failed to read request");
+        pd.setTitle("Bad Request");
+        pd.setType(URI.create("https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/400"));
+        pd.setInstance(URI.create(request.getRequestURI()));
+
+        return ResponseEntity.badRequest().body(pd);
+    }
+
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     public ResponseEntity<ProblemDetail> handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
         var pd = ProblemDetail.forStatus(HttpStatus.BAD_REQUEST);
@@ -153,23 +167,6 @@ public class GlobalExceptionHandler {
         pd.setInstance(URI.create(request.getRequestURI()));
 
         return ResponseEntity.status(ex.getStatus()).body(pd);
-    }
-
-    @ExceptionHandler(TooManyRequestsException.class)
-    public ResponseEntity<ProblemDetail> handleTooManyRequestsException(TooManyRequestsException ex,
-                                                                        HttpServletRequest request) {
-
-        log.warn("Rate limit exceeded: {} - URI: {}", ex.getMessage(), request.getRequestURI());
-
-        ProblemDetail pd = ProblemDetail.forStatus(HttpStatus.TOO_MANY_REQUESTS);
-        pd.setTitle("Too Many Requests");
-        pd.setDetail(ex.getMessage());
-        pd.setType(URI.create("https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/429"));
-        pd.setInstance(URI.create(request.getRequestURI()));
-
-        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
-            .header("Retry-After", String.valueOf(ex.getRetryAfterSeconds()))
-            .body(pd);
     }
 
     @ExceptionHandler(ObjectOptimisticLockingFailureException.class)

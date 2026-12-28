@@ -25,11 +25,14 @@ public class UserService {
     private final UserRepository userRepo;
     private final UserMapper mapper;
     private final PasswordEncoder passwordEncoder;
+    private final RefreshTokenService refreshTokenService;
 
-    public UserService(UserRepository userRepo, UserMapper mapper, PasswordEncoder passwordEncoder) {
+    public UserService(UserRepository userRepo, UserMapper mapper, PasswordEncoder passwordEncoder,
+                       RefreshTokenService refreshTokenService) {
         this.userRepo = userRepo;
         this.mapper = mapper;
         this.passwordEncoder = passwordEncoder;
+        this.refreshTokenService = refreshTokenService;
     }
 
     public UserResponse getCurrent(Long authUserId) {
@@ -69,6 +72,7 @@ public class UserService {
             }
         }
 
+        boolean passwordChanged = false;
         if (request.password() != null) {
             if (request.currentPassword() == null) {
                 throw new BadCredentialsException("The current password is required");
@@ -79,12 +83,12 @@ public class UserService {
             }
 
             managedUser.setPasswordHash(passwordEncoder.encode(request.password()));
+            passwordChanged = true;
         }
 
         try {
             managedUser = mapper.patchEntity(managedUser, request);
             managedUser = userRepo.save(managedUser);
-            return mapper.toResponse(managedUser);
         } catch (DataIntegrityViolationException ex) {
             String constraintName = extractConstraintName(ex);
             if ("uk_users_username_lower".equals(constraintName)) {
@@ -95,6 +99,11 @@ public class UserService {
             }
             throw new DataIntegrityException("Error while saving - Data integrity violation");
         }
+
+        if (passwordChanged) {
+            refreshTokenService.revokeAllForUser(managedUser.getId());
+        }
+        return mapper.toResponse(managedUser);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

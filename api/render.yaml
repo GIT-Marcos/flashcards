@@ -66,9 +66,3 @@ services:
       # ── Encryption ──
       - key: API_KEY_ENCRYPTION_SECRET
         sync: false
-
-      # ── Metrics ──
-      - key: METRICS_USERNAME
-        sync: false
-      - key: METRICS_PASSWORD
-        sync: false

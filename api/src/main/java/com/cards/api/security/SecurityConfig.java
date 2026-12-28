@@ -1,7 +1,9 @@
 package com.cards.api.security;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.config.Customizer;
@@ -21,10 +23,13 @@ public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthFilter;
     private final RateLimitingFilter rateLimitingFilter;
+    private final ObjectMapper objectMapper;
 
-    public SecurityConfig(JwtAuthenticationFilter jwtAuthFilter, RateLimitingFilter rateLimitingFilter) {
+    public SecurityConfig(JwtAuthenticationFilter jwtAuthFilter, RateLimitingFilter rateLimitingFilter,
+                          ObjectMapper objectMapper) {
         this.jwtAuthFilter = jwtAuthFilter;
         this.rateLimitingFilter = rateLimitingFilter;
+        this.objectMapper = objectMapper;
     }
 
     @Bean
@@ -38,6 +43,18 @@ public class SecurityConfig {
             .cors(Customizer.withDefaults())
             .csrf(AbstractHttpConfigurer::disable) // CSRF not needed: stateless API (access tokens via Authorization header), cookies only for refresh/logout with profile-aware SameSite
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            .exceptionHandling(ex -> ex
+                .authenticationEntryPoint((request, response, authException) -> ProblemDetailWriter.write(
+                    objectMapper, request, response, HttpStatus.UNAUTHORIZED,
+                    "Authentication Required",
+                    "The access token is missing or invalid.",
+                    null))
+                .accessDeniedHandler((request, response, accessDeniedException) -> ProblemDetailWriter.write(
+                    objectMapper, request, response, HttpStatus.FORBIDDEN,
+                    "Access Denied",
+                    "You do not have permission to access this resource.",
+                    null))
+            )
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/auth/**").permitAll()
                 .requestMatchers("/unsubscribe/**").permitAll()

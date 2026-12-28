@@ -10,7 +10,6 @@ import org.springframework.boot.test.context.TestConfiguration;
     AsyncProperties.class,
     CorsProperties.class,
     MailerooProperties.class,
-    ManagementMetricsProperties.class,
     MetricsProperties.class,
     RateLimitingConfig.class
 })

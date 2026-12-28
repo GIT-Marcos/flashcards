@@ -1,6 +1,7 @@
 package com.cards.api.security;
 
 import com.cards.api.config.properties.RateLimitingConfig;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.benmanes.caffeine.cache.Cache;
 import io.github.bucket4j.Bucket;
 import jakarta.servlet.FilterChain;
@@ -51,7 +52,7 @@ class RateLimitingFilterEvictionTest {
         cacheConfig.setExpireAfterAccess(Duration.ofHours(1));
         config.setCache(cacheConfig);
 
-        filter = new RateLimitingFilter(config);
+        filter = new RateLimitingFilter(config, new ObjectMapper());
     }
 
     @Test

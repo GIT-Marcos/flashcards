@@ -88,10 +88,10 @@ class UserApiKeyControllerTest {
         }
 
         @Test
-        @DisplayName("should return 403 without authentication")
+        @DisplayName("should return 401 without authentication")
         void shouldReturn403() {
             assertThat(mvc.get().uri("/users/me/api-keys"))
-                .hasStatus(HttpStatus.FORBIDDEN);
+                .hasStatus(HttpStatus.UNAUTHORIZED);
         }
     }
 
@@ -178,7 +178,7 @@ class UserApiKeyControllerTest {
         }
 
         @Test
-        @DisplayName("should return 403 without authentication")
+        @DisplayName("should return 401 without authentication")
         void shouldReturn403() {
             String body = """
                 {
@@ -190,7 +190,7 @@ class UserApiKeyControllerTest {
             assertThat(mvc.post().uri("/users/me/api-keys")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body))
-                .hasStatus(HttpStatus.FORBIDDEN);
+                .hasStatus(HttpStatus.UNAUTHORIZED);
         }
     }
 
@@ -220,10 +220,10 @@ class UserApiKeyControllerTest {
         }
 
         @Test
-        @DisplayName("should return 403 without authentication")
+        @DisplayName("should return 401 without authentication")
         void shouldReturn403() {
             assertThat(mvc.delete().uri("/users/me/api-keys/{keyId}", KEY_ID))
-                .hasStatus(HttpStatus.FORBIDDEN);
+                .hasStatus(HttpStatus.UNAUTHORIZED);
         }
     }
 }

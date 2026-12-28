@@ -12,6 +12,7 @@ import com.cards.api.dto.response.AuthResponse;
 import com.cards.api.dto.response.ForgotPasswordResponse;
 import com.cards.api.dto.response.ResetPasswordResponse;
 import com.cards.api.dto.response.SignupResponse;
+import com.cards.api.entity.PendingRegistration;
 import com.cards.api.entity.User;
 import com.cards.api.exception.domain.*;
 import com.cards.api.mapper.SecurityUserMapper;
@@ -23,8 +24,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -47,11 +48,13 @@ public class AuthService {
     private final ApplicationProperties properties;
     private final PendingRegistrationService pendingRegistrationService;
     private final PasswordFingerprintService passwordFingerprintService;
+    private final RefreshTokenService refreshTokenService;
 
     public AuthService(ApplicationEventPublisher eventPublisher, UserRepository userRepository, PasswordEncoder passwordEncoder, JwtService jwtService,
                        AuthenticationManager authenticationManager, SecurityUserMapper securityUserMapper,
                        EmailService emailService, ApplicationProperties properties,
-                       PendingRegistrationService pendingRegistrationService, PasswordFingerprintService passwordFingerprintService) {
+                       PendingRegistrationService pendingRegistrationService, PasswordFingerprintService passwordFingerprintService,
+                       RefreshTokenService refreshTokenService) {
         this.eventPublisher = eventPublisher;
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
@@ -62,6 +65,7 @@ public class AuthService {
         this.properties = properties;
         this.pendingRegistrationService = pendingRegistrationService;
         this.passwordFingerprintService = passwordFingerprintService;
+        this.refreshTokenService = refreshTokenService;
     }
 
     public SignupResponse signup(RegisterRequest request) {
@@ -77,6 +81,41 @@ public class AuthService {
 
         if (userRepository.existsByEmailIgnoreCase(request.email().toLowerCase(Locale.ROOT)))
             throw new DuplicatedUserEmailException(request.email());
+
+        Optional<PendingRegistration> pendingByEmail =
+                pendingRegistrationService.findActiveByEmailIgnoreCase(request.email());
+        Optional<PendingRegistration> pendingByUsername =
+                pendingRegistrationService.findActiveByUsernameIgnoreCase(request.username());
+
+        if (pendingByEmail.isPresent() || pendingByUsername.isPresent()) {
+            boolean exactMatch = pendingByEmail.isPresent()
+                    && pendingByUsername.isPresent()
+                    && pendingByEmail.get().getId().equals(pendingByUsername.get().getId())
+                    && pendingByEmail.get().getEmail().equalsIgnoreCase(request.email())
+                    && pendingByEmail.get().getUsername().equalsIgnoreCase(request.username())
+                    && passwordEncoder.matches(request.password(), pendingByEmail.get().getPasswordHash());
+
+            if (exactMatch) {
+                try {
+                    String token = pendingRegistrationService.rotateVerificationToken(pendingByEmail.get());
+                    String verificationUrl =
+                            properties.getNotifications().getApiUrl() + "/auth/confirm?token=" + token;
+                    emailService.sendVerificationEmail(
+                            pendingByEmail.get().getEmail(),
+                            pendingByEmail.get().getUsername(),
+                            verificationUrl
+                    );
+                } catch (DataIntegrityViolationException ex) {
+                    log.warn("Failed to resend pending verification for email={}; no email sent for this request",
+                            pendingByEmail.get().getEmail(), ex);
+                }
+            }
+            // Conflicto (datos distintos o password no coincide): respuesta genérica sin modificar ni enviar nada.
+            return new SignupResponse(
+                    "Se ha enviado un email de verificación a " + request.email()
+                            + ". Revisa tu bandeja de entrada."
+            );
+        }
 
         String passwordHash = passwordEncoder.encode(request.password());
         try {
@@ -109,7 +148,12 @@ public class AuthService {
         String token = jwtService.generatePasswordResetToken(user.getId(), fingerprint);
 
         String resetUrl = properties.getNotifications().getAppUrl() + "/auth/reset-password?token=" + token;
-        emailService.sendPasswordResetEmail(user.getEmail(), user.getUsername(), resetUrl);
+        try {
+            emailService.sendPasswordResetEmail(user.getEmail(), user.getUsername(), resetUrl);
+        } catch (Exception ex) {
+            log.warn("Failed to send password reset email to user {}: {}",
+                    user.getUsername(), ex.getMessage(), ex);
+        }
 
         return new ForgotPasswordResponse(
                 "If an account with that email exists, a password reset link has been sent."
@@ -149,13 +193,14 @@ public class AuthService {
         String newHash = passwordEncoder.encode(request.newPassword());
         user.setPasswordHash(newHash);
         userRepository.save(user);
+        refreshTokenService.revokeAllForUser(user.getId());
 
         return new ResetPasswordResponse(
                 "Your password has been successfully reset. You can now log in with your new password."
         );
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public AuthResponse login(LoginRequest request, String zoneInfo) {
         // 1. Autenticar usando el AuthenticationManager de Spring
         authenticationManager.authenticate(
@@ -164,12 +209,12 @@ public class AuthService {
 
         // 2. Si llegamos aquí, las credenciales son correctas
         User user = userRepository.findByUsernameIgnoreCase(request.username())
-                .orElseThrow(() -> new UsernameNotFoundException("User not found"));
+                .orElseThrow(() -> new BadCredentialsException("Bad credentials"));
 
         // 3. Generar el accessToken con el userId incluido
         SecurityUser securityUser = securityUserMapper.toSecurityUser(user);
         String jwt = jwtService.generateToken(securityUser);
-        String refreshToken = jwtService.generateRefreshToken(securityUser);
+        String refreshToken = refreshTokenService.createSession(user.getId()).rawToken();
 
         // 4. Publicar evento de login (síncrono, pero el listener es asíncrono)
         eventPublisher.publishEvent(new UserLoginEvent(user.getId()));
@@ -183,33 +228,23 @@ public class AuthService {
         return new AuthResponse(jwt, refreshToken, user.getUsername());
     }
 
-    @Transactional(readOnly = true)
     public AuthResponse refreshToken(String refreshToken) {
-        if (refreshToken == null || refreshToken.trim().isEmpty()) {
+        if (refreshToken == null || refreshToken.isBlank()) {
             throw new InvalidRefreshTokenException("Refresh token must not be null or empty");
         }
 
-        if (!jwtService.isRefreshToken(refreshToken)) {
-            throw new InvalidRefreshTokenException("Invalid refresh token");
-        }
+        RefreshTokenService.IssuedRefreshToken issued = refreshTokenService.rotate(refreshToken)
+                .orElseThrow(() -> new InvalidRefreshTokenException("Invalid refresh token"));
 
-        try {
-            final String username = jwtService.extractUsername(refreshToken);
-            var user = userRepository.findByUsernameIgnoreCase(username)
-                    .orElseThrow(() -> new InvalidRefreshTokenException("Invalid refresh token"));
+        User user = userRepository.findById(issued.userId())
+                .orElseThrow(() -> new InvalidRefreshTokenException("Invalid refresh token"));
 
-            SecurityUser securityUser = securityUserMapper.toSecurityUser(user);
+        SecurityUser securityUser = securityUserMapper.toSecurityUser(user);
+        String accessToken = jwtService.generateToken(securityUser);
+        return new AuthResponse(accessToken, issued.rawToken(), user.getUsername());
+    }
 
-            if (jwtService.isTokenValid(refreshToken, securityUser)) {
-                String accessToken = jwtService.generateToken(securityUser);
-                String newRefreshToken = jwtService.generateRefreshToken(securityUser);
-                return new AuthResponse(accessToken, newRefreshToken, user.getUsername());
-            }
-        } catch (InvalidRefreshTokenException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new InvalidRefreshTokenException("Invalid refresh token");
-        }
-        throw new InvalidRefreshTokenException("Invalid refresh token");
+    public void logout(String refreshToken) {
+        refreshTokenService.logout(refreshToken);
     }
 }

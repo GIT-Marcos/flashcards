@@ -15,6 +15,10 @@ public interface PendingRegistrationRepository extends JpaRepository<PendingRegi
 
     Optional<PendingRegistration> findByTokenHash(String tokenHash);
 
+    Optional<PendingRegistration> findByEmailIgnoreCase(String email);
+
+    Optional<PendingRegistration> findByUsernameIgnoreCase(String username);
+
     @Modifying
     @Query("delete from PendingRegistration p where lower(p.email) = lower(:email)")
     int deleteByEmailIgnoreCase(@Param("email") String email);

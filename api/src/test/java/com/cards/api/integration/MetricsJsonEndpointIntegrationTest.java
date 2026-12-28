@@ -26,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
     properties = {
         "spring.profiles.active=dev",
         "management.endpoints.web.exposure.include=health,info,prometheus,metrics,env,threaddump,loggers",
-        "application.security.jwt.secret-key=metricsJsonTestSecretKeyThatIsLongEnoughForHS256!!",
+        "application.security.jwt.secret-key=MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=",
         "application.security.jwt.expiration=900000",
         "application.security.jwt.refresh-token.expiration=604800000",
         "application.notifications.send-at-hour=9",
@@ -119,14 +119,14 @@ class MetricsJsonEndpointIntegrationTest {
     class MetricsListEndpoint {
 
         @Test
-        @DisplayName("should return 403 without authentication")
+        @DisplayName("should return 401 without authentication")
         void shouldReturn403WithoutAuth() {
             restClient
                 .get()
                 .uri("/actuator/metrics")
                 .exchange()
                 .expectStatus()
-                .isForbidden();
+                .isUnauthorized();
         }
 
         @Test
@@ -241,14 +241,14 @@ class MetricsJsonEndpointIntegrationTest {
         }
 
         @Test
-        @DisplayName("should return 403 for single metric without auth")
+        @DisplayName("should return 401 for single metric without auth")
         void shouldReturn403ForSingleMetricWithoutAuth() {
             restClient
                 .get()
                 .uri("/actuator/metrics/flashcards.decks.created.total")
                 .exchange()
                 .expectStatus()
-                .isForbidden();
+                .isUnauthorized();
         }
     }
 }

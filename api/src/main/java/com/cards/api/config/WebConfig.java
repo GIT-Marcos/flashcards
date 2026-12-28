@@ -22,7 +22,6 @@ public class WebConfig implements WebMvcConfigurer {
     @Override
     public void addInterceptors(@NonNull InterceptorRegistry registry) {
         registry.addInterceptor(timeZoneInterceptor).addPathPatterns(
-            "/auth/refresh-token",
             "/reviews/**"
         );
     }

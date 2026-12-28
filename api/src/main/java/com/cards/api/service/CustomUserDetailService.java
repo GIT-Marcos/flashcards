@@ -26,7 +26,7 @@ public class CustomUserDetailService implements UserDetailsService {
     public UserDetails loadUserByUsername(@NonNull String username) throws UsernameNotFoundException {
         return userRepo.findByUsernameIgnoreCase(username)
             .map(securityUserMapper::toSecurityUser)
-            .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+            .orElseThrow(() -> new UsernameNotFoundException("User not found"));
     }
 
     public SecurityUser loadByUserId(Long userId) throws ResourceNotFoundException {

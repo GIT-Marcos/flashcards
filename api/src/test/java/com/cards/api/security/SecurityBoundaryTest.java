@@ -17,6 +17,7 @@ import com.cards.api.infraestructure.config.Config;
 import com.cards.api.repo.UserRepository;
 import com.cards.api.service.*;
 import com.cards.api.service.ai.AiCardGeneratorService;
+import io.jsonwebtoken.JwtException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -131,6 +132,25 @@ class SecurityBoundaryTest {
         }
 
         @Test
+        @DisplayName("POST /auth/login should ignore an invalid Bearer token")
+        void loginShouldIgnoreInvalidBearerToken() {
+            when(jwtService.extractAccessTokenUserId("stale-token"))
+                .thenThrow(new JwtException("Invalid token"));
+            when(authService.login(any(), any())).thenReturn(MOCK_AUTH_RESPONSE);
+
+            assertThat(mvc.post().uri("/auth/login")
+                .header("Authorization", "Bearer stale-token")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {
+                        "username": "testuser",
+                        "password": "Str0ngP@ss!"
+                    }
+                    """))
+                .hasStatus(HttpStatus.OK);
+        }
+
+        @Test
         @DisplayName("POST /auth/logout should be accessible without authentication")
         void logoutShouldBePublic() {
             assertThat(mvc.post().uri("/auth/logout"))
@@ -194,28 +214,41 @@ class SecurityBoundaryTest {
     class ProtectedEndpoints {
 
         @Test
-        @DisplayName("GET /users/me should return 403 without authentication")
+        @DisplayName("GET /users/me should return 401 without authentication")
         void usersMeRequiresAuth() {
-            assertThat(mvc.get().uri("/users/me"))
-                .hasStatus(HttpStatus.FORBIDDEN);
+            var result = assertThat(mvc.get().uri("/users/me"));
+            result.hasStatus(HttpStatus.UNAUTHORIZED);
+            result.bodyJson().extractingPath("$.title").asString().isEqualTo("Authentication Required");
         }
 
         @Test
-        @DisplayName("GET /decks should return 403 without authentication")
+        @DisplayName("GET /users/me with invalid Bearer should return 401")
+        void usersMeWithInvalidBearerReturns401() {
+            when(jwtService.extractAccessTokenUserId("invalid-token"))
+                .thenThrow(new JwtException("Invalid token"));
+
+            var result = assertThat(mvc.get().uri("/users/me")
+                .header("Authorization", "Bearer invalid-token"));
+            result.hasStatus(HttpStatus.UNAUTHORIZED);
+            result.bodyJson().extractingPath("$.title").asString().isEqualTo("Authentication Required");
+        }
+
+        @Test
+        @DisplayName("GET /decks should return 401 without authentication")
         void decksRequiresAuth() {
             assertThat(mvc.get().uri("/decks"))
-                .hasStatus(HttpStatus.FORBIDDEN);
+                .hasStatus(HttpStatus.UNAUTHORIZED);
         }
 
         @Test
-        @DisplayName("GET /sessions should return 403 without authentication")
+        @DisplayName("GET /sessions should return 401 without authentication")
         void sessionsRequiresAuth() {
             assertThat(mvc.get().uri("/sessions"))
-                .hasStatus(HttpStatus.FORBIDDEN);
+                .hasStatus(HttpStatus.UNAUTHORIZED);
         }
 
         @Test
-        @DisplayName("POST /reviews/card/1 should return 403 without authentication")
+        @DisplayName("POST /reviews/card/1 should return 401 without authentication")
         void reviewsRequiresAuth() {
             assertThat(mvc.post().uri("/reviews/card/1")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -224,7 +257,7 @@ class SecurityBoundaryTest {
                         "quality": 4
                     }
                     """))
-                .hasStatus(HttpStatus.FORBIDDEN);
+                .hasStatus(HttpStatus.UNAUTHORIZED);
         }
 
         @Test
@@ -245,10 +278,10 @@ class SecurityBoundaryTest {
     class AdminEndpoints {
 
         @Test
-        @DisplayName("GET /admin/users should return 403 without authentication")
+        @DisplayName("GET /admin/users should return 401 without authentication")
         void adminUsersRequiresAuth() {
             assertThat(mvc.get().uri("/admin/users"))
-                .hasStatus(HttpStatus.FORBIDDEN);
+                .hasStatus(HttpStatus.UNAUTHORIZED);
         }
 
         @Test

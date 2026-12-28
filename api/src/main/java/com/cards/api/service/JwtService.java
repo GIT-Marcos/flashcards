@@ -7,6 +7,7 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtParser;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.io.Decoders;
+import io.jsonwebtoken.io.DecodingException;
 import io.jsonwebtoken.security.Keys;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Service;
@@ -23,17 +24,26 @@ public class JwtService {
 
     private final ApplicationProperties properties;
     private final Clock clock;
+    private final SecretKey signInKey;
 
     public JwtService(ApplicationProperties properties, Clock clock) {
         this.properties = properties;
         this.clock = clock;
+        this.signInKey = createSignInKey(properties.getSecurity().getJwt().getSecretKey());
     }
 
-    public String generateRefreshToken(SecurityUser securityUser) {
-        Map<String, Object> extraClaims = new HashMap<>();
-        extraClaims.put("tokenType", TokenType.REFRESH);
-        extraClaims.put("userId", securityUser.userId());
-        return buildToken(extraClaims, securityUser, properties.getSecurity().getJwt().getRefreshToken().getExpiration());
+    private static SecretKey createSignInKey(String secret) {
+        byte[] keyBytes;
+        try {
+            keyBytes = Decoders.BASE64.decode(secret);
+        } catch (DecodingException ex) {
+            throw new IllegalStateException("JWT_SECRET_KEY must be valid Base64", ex);
+        }
+        if (keyBytes.length < 32) {
+            throw new IllegalStateException(
+                    "JWT_SECRET_KEY must decode to at least 32 bytes, got " + keyBytes.length);
+        }
+        return Keys.hmacShaKeyFor(keyBytes);
     }
 
     private String buildToken(Map<String, Object> extraClaims, UserDetails userDetails, long expiration) {
@@ -44,7 +54,7 @@ public class JwtService {
                 .subject(userDetails.getUsername())
                 .issuedAt(now)
                 .expiration(new Date(now.getTime() + expiration))
-                .signWith(getSignInKey(), Jwts.SIG.HS256)
+                .signWith(signInKey, Jwts.SIG.HS256)
                 .compact();
     }
 
@@ -67,7 +77,7 @@ public class JwtService {
                 .subject("unsubscribe:" + userId)
                 .issuedAt(now)
                 .expiration(new Date(now.getTime() + properties.getNotifications().getUnsubscribeTokenExpiration()))
-                .signWith(getSignInKey(), Jwts.SIG.HS256)
+                .signWith(signInKey, Jwts.SIG.HS256)
                 .compact();
     }
 
@@ -82,7 +92,7 @@ public class JwtService {
                 .subject(String.valueOf(userId))
                 .issuedAt(now)
                 .expiration(new Date(now.getTime() + properties.getSecurity().getResetTokenExpiration()))
-                .signWith(getSignInKey(), Jwts.SIG.HS256)
+                .signWith(signInKey, Jwts.SIG.HS256)
                 .compact();
     }
 
@@ -97,11 +107,17 @@ public class JwtService {
         );
     }
 
-    public boolean isTokenValid(String token, UserDetails userDetails) {
-        final Long tokenUserId = extractUserId(token);
-        final SecurityUser securityUser = (SecurityUser) userDetails;
-
-        return (tokenUserId.equals(securityUser.userId())) && !isTokenExpired(token);
+    /**
+     * Extracts the userId from an access token. Returns {@code null} when the token is valid but is not
+     * an ACCESS token (e.g. unsubscribe or password reset tokens). Signature and expiration are validated
+     * by the parser and result in a {@link io.jsonwebtoken.JwtException} when invalid.
+     */
+    public Long extractAccessTokenUserId(String token) {
+        Claims claims = extractAllClaims(token);
+        if (!TokenType.ACCESS.equals(claims.get("tokenType", String.class))) {
+            return null;
+        }
+        return claims.get("userId", Long.class);
     }
 
     public <T> T extractClaim(String token, Function<Claims, T> claimsResolver) {
@@ -132,10 +148,6 @@ public class JwtService {
         }
     }
 
-    public boolean isRefreshToken(String token) {
-        return isTokenType(token, TokenType.REFRESH);
-    }
-
     public boolean isResetPasswordToken(String token) {
         return isTokenType(token, TokenType.PASSWORD_RESET);
     }
@@ -143,20 +155,7 @@ public class JwtService {
     private JwtParser buildParser() {
         return Jwts.parser()
                 .clock(() -> Date.from(clock.instant()))
-                .verifyWith(getSignInKey())
+                .verifyWith(signInKey)
                 .build();
-    }
-
-    private boolean isTokenExpired(String token) {
-        return extractExpiration(token).before(Date.from(clock.instant()));
-    }
-
-    private Date extractExpiration(String token) {
-        return extractClaim(token, Claims::getExpiration);
-    }
-
-    private SecretKey getSignInKey() {
-        byte[] keyBytes = Decoders.BASE64.decode(properties.getSecurity().getJwt().getSecretKey());
-        return Keys.hmacShaKeyFor(keyBytes);
     }
 }

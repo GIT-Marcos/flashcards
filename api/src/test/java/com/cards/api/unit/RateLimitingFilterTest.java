@@ -1,8 +1,9 @@
 package com.cards.api.unit;
 
 import com.cards.api.config.properties.RateLimitingConfig;
-import com.cards.api.exception.TooManyRequestsException;
 import com.cards.api.security.RateLimitingFilter;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import org.junit.jupiter.api.BeforeEach;
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
@@ -19,7 +21,6 @@ import java.io.IOException;
 import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verify;
 
 @ExtendWith(MockitoExtension.class)
@@ -31,6 +32,7 @@ class RateLimitingFilterTest {
 
     private RateLimitingFilter filter;
     private RateLimitingConfig config;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     @BeforeEach
     void setUp() {
@@ -71,7 +73,7 @@ class RateLimitingFilterTest {
 
         config.setAuth(authConfig);
 
-        filter = new RateLimitingFilter(config);
+        filter = new RateLimitingFilter(config, objectMapper);
     }
 
     @Nested
@@ -92,22 +94,18 @@ class RateLimitingFilterTest {
         }
 
         @Test
-        @DisplayName("should throw TooManyRequestsException after exceeding limit")
-        void shouldThrowAfterExceedingLimit() throws ServletException, IOException {
+        @DisplayName("should write 429 ProblemDetail with Retry-After after exceeding limit")
+        void shouldWrite429AfterExceedingLimit() throws ServletException, IOException {
             MockHttpServletRequest request = createRequest("/auth/login", "192.168.1.1");
             MockHttpServletResponse response = new MockHttpServletResponse();
 
             for (int i = 0; i < 3; i++) {
                 filter.doFilter(request, response, filterChain);
             }
+            filter.doFilter(request, response, filterChain);
 
-            assertThatThrownBy(() -> filter.doFilter(request, response, filterChain))
-                    .isInstanceOf(TooManyRequestsException.class)
-                    .hasMessageContaining("Too many requests")
-                    .satisfies(ex -> {
-                        TooManyRequestsException e = (TooManyRequestsException) ex;
-                        assertThat(e.getRetryAfterSeconds()).isEqualTo(10);
-                    });
+            assertTooManyRequests(response, 10, "/auth/login");
+            verify(filterChain, org.mockito.Mockito.times(3)).doFilter(request, response);
         }
 
         @Test
@@ -134,6 +132,7 @@ class RateLimitingFilterTest {
             for (int i = 1; i <= 3; i++) {
                 MockHttpServletRequest request = new MockHttpServletRequest();
                 request.setServletPath("/auth/login");
+                request.setRequestURI("/auth/login");
                 request.setRemoteAddr("192.168.1.1");
                 request.addHeader("X-Forwarded-For", i + ".1.1.1");
                 filter.doFilter(request, response, filterChain);
@@ -143,11 +142,13 @@ class RateLimitingFilterTest {
 
             MockHttpServletRequest request = new MockHttpServletRequest();
             request.setServletPath("/auth/login");
+            request.setRequestURI("/auth/login");
             request.setRemoteAddr("192.168.1.1");
             request.addHeader("X-Forwarded-For", "9.9.9.9");
 
-            assertThatThrownBy(() -> filter.doFilter(request, response, filterChain))
-                    .isInstanceOf(TooManyRequestsException.class);
+            filter.doFilter(request, response, filterChain);
+
+            assertTooManyRequests(response, 10, "/auth/login");
         }
     }
 
@@ -169,21 +170,17 @@ class RateLimitingFilterTest {
         }
 
         @Test
-        @DisplayName("should throw after exceeding limit")
-        void shouldThrowAfterExceedingLimit() throws ServletException, IOException {
+        @DisplayName("should write 429 ProblemDetail after exceeding limit")
+        void shouldWrite429AfterExceedingLimit() throws ServletException, IOException {
             MockHttpServletRequest request = createRequest("/auth/register", "192.168.1.1");
             MockHttpServletResponse response = new MockHttpServletResponse();
 
             for (int i = 0; i < 3; i++) {
                 filter.doFilter(request, response, filterChain);
             }
+            filter.doFilter(request, response, filterChain);
 
-            assertThatThrownBy(() -> filter.doFilter(request, response, filterChain))
-                    .isInstanceOf(TooManyRequestsException.class)
-                    .satisfies(ex -> {
-                        TooManyRequestsException e = (TooManyRequestsException) ex;
-                        assertThat(e.getRetryAfterSeconds()).isEqualTo(10);
-                    });
+            assertTooManyRequests(response, 10, "/auth/register");
         }
     }
 
@@ -205,21 +202,17 @@ class RateLimitingFilterTest {
         }
 
         @Test
-        @DisplayName("should throw after exceeding limit")
-        void shouldThrowAfterExceedingLimit() throws ServletException, IOException {
+        @DisplayName("should write 429 ProblemDetail after exceeding limit")
+        void shouldWrite429AfterExceedingLimit() throws ServletException, IOException {
             MockHttpServletRequest request = createRequest("/auth/signup", "192.168.1.1");
             MockHttpServletResponse response = new MockHttpServletResponse();
 
             for (int i = 0; i < 3; i++) {
                 filter.doFilter(request, response, filterChain);
             }
+            filter.doFilter(request, response, filterChain);
 
-            assertThatThrownBy(() -> filter.doFilter(request, response, filterChain))
-                    .isInstanceOf(TooManyRequestsException.class)
-                    .satisfies(ex -> {
-                        TooManyRequestsException e = (TooManyRequestsException) ex;
-                        assertThat(e.getRetryAfterSeconds()).isEqualTo(10);
-                    });
+            assertTooManyRequests(response, 10, "/auth/signup");
         }
     }
 
@@ -242,7 +235,24 @@ class RateLimitingFilterTest {
     private MockHttpServletRequest createRequest(String path, String ip) {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setServletPath(path);
+        request.setRequestURI(path);
         request.setRemoteAddr(ip);
         return request;
+    }
+
+    private void assertTooManyRequests(MockHttpServletResponse response, int retryAfter, String path)
+            throws IOException {
+        assertThat(response.getStatus()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS.value());
+        assertThat(response.getHeader("Retry-After")).isEqualTo(String.valueOf(retryAfter));
+        assertThat(response.getContentType()).isEqualTo("application/problem+json");
+
+        JsonNode body = objectMapper.readTree(response.getContentAsString());
+        assertThat(body.path("title").asText()).isEqualTo("Too Many Requests");
+        assertThat(body.path("detail").asText())
+            .contains("Too many requests")
+            .contains(String.valueOf(retryAfter) + " seconds");
+        assertThat(body.path("instance").asText()).isEqualTo(path);
+        assertThat(body.path("type").asText())
+            .isEqualTo("https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/429");
     }
 }

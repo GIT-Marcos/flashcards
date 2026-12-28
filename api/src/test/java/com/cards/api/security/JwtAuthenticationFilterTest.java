@@ -1,15 +1,16 @@
 package com.cards.api.security;
 
 import com.cards.api.dto.SecurityUser;
+import com.cards.api.exception.ResourceNotFoundException;
 import com.cards.api.service.CustomUserDetailService;
 import com.cards.api.service.JwtService;
+import io.jsonwebtoken.ExpiredJwtException;
+import io.jsonwebtoken.JwtException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
-import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockFilterChain;
@@ -23,8 +24,7 @@ import java.util.Collection;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -36,12 +36,7 @@ class JwtAuthenticationFilterTest {
     @Mock
     private CustomUserDetailService customUserDetailService;
     @Mock
-    private org.springframework.web.servlet.HandlerExceptionResolver handlerExceptionResolver;
-    @Mock
     private MockFilterChain filterChain;
-
-    @Captor
-    ArgumentCaptor<SecurityUser> userCaptor;
 
     private JwtAuthenticationFilter filter;
 
@@ -50,7 +45,7 @@ class JwtAuthenticationFilterTest {
 
     @BeforeEach
     void setUp() {
-        filter = new JwtAuthenticationFilter(jwtService, customUserDetailService, handlerExceptionResolver);
+        filter = new JwtAuthenticationFilter(jwtService, customUserDetailService);
         SecurityContextHolder.clearContext();
     }
 
@@ -59,23 +54,27 @@ class JwtAuthenticationFilterTest {
         return new SecurityUser(USER_ID, "testuser", "test@email.com", "hashed", "UTC", authorities);
     }
 
+    private MockHttpServletRequest requestWithBearer(String token) {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Authorization", "Bearer " + token);
+        return request;
+    }
+
     // ======================== VALID TOKEN ========================
 
     @Nested
-    @DisplayName("Valid JWT")
+    @DisplayName("Valid ACCESS JWT")
     class ValidJwt {
 
         @Test
         @DisplayName("should set authentication in SecurityContext when token is valid")
         void shouldSetAuthentication() throws Exception {
             SecurityUser securityUser = createSecurityUser();
-            MockHttpServletRequest request = new MockHttpServletRequest();
-            request.addHeader("Authorization", "Bearer " + VALID_TOKEN);
+            MockHttpServletRequest request = requestWithBearer(VALID_TOKEN);
             MockHttpServletResponse response = new MockHttpServletResponse();
 
-            when(jwtService.extractUserId(VALID_TOKEN)).thenReturn(USER_ID);
+            when(jwtService.extractAccessTokenUserId(VALID_TOKEN)).thenReturn(USER_ID);
             when(customUserDetailService.loadByUserId(USER_ID)).thenReturn(securityUser);
-            when(jwtService.isTokenValid(eq(VALID_TOKEN), any(SecurityUser.class))).thenReturn(true);
 
             filter.doFilterInternal(request, response, filterChain);
 
@@ -87,21 +86,19 @@ class JwtAuthenticationFilterTest {
         @Test
         @DisplayName("should NOT override existing authentication when already set")
         void shouldNotOverrideExistingAuth() throws Exception {
-            MockHttpServletRequest request = new MockHttpServletRequest();
-            request.addHeader("Authorization", "Bearer " + VALID_TOKEN);
+            MockHttpServletRequest request = requestWithBearer(VALID_TOKEN);
             MockHttpServletResponse response = new MockHttpServletResponse();
 
-            // Simulate already authenticated
-            org.springframework.security.authentication.UsernamePasswordAuthenticationToken existingAuth =
-                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
-                    createSecurityUser(), null, createSecurityUser().getAuthorities());
+            SecurityUser securityUser = createSecurityUser();
+            var existingAuth = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                securityUser, null, securityUser.getAuthorities());
             SecurityContextHolder.getContext().setAuthentication(existingAuth);
 
             filter.doFilterInternal(request, response, filterChain);
 
-            // Should still be the same auth, filter should skip
-            verify(jwtService, never()).isTokenValid(anyString(), any());
+            verify(jwtService, never()).extractAccessTokenUserId(anyString());
             assertThat(SecurityContextHolder.getContext().getAuthentication()).isEqualTo(existingAuth);
+            verify(filterChain).doFilter(request, response);
         }
     }
 
@@ -148,84 +145,75 @@ class JwtAuthenticationFilterTest {
             filter.doFilterInternal(request, response, filterChain);
 
             verify(filterChain).doFilter(request, response);
+            verifyNoInteractions(jwtService);
         }
     }
 
-    // ======================== INVALID TOKEN ========================
+    // ======================== INVALID / NON-ACCESS TOKENS ========================
 
     @Nested
-    @DisplayName("Invalid JWT")
-    class InvalidJwt {
+    @DisplayName("Ignored tokens")
+    class IgnoredTokens {
 
         @Test
-        @DisplayName("should delegate exception to HandlerExceptionResolver on invalid token")
-        void shouldDelegateException() throws Exception {
-            MockHttpServletRequest request = new MockHttpServletRequest();
-            request.addHeader("Authorization", "Bearer " + VALID_TOKEN);
+        @DisplayName("should continue anonymously when token is malformed or invalid")
+        void shouldContinueWhenInvalidToken() throws Exception {
+            MockHttpServletRequest request = requestWithBearer("invalid.token");
             MockHttpServletResponse response = new MockHttpServletResponse();
 
-            when(jwtService.extractUserId(VALID_TOKEN))
-                .thenThrow(new io.jsonwebtoken.JwtException("Invalid token"));
+            when(jwtService.extractAccessTokenUserId("invalid.token"))
+                .thenThrow(new JwtException("Invalid token"));
 
             filter.doFilterInternal(request, response, filterChain);
 
             assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
-            verify(handlerExceptionResolver).resolveException(eq(request), eq(response), eq(null), any(io.jsonwebtoken.JwtException.class));
-            verify(filterChain, never()).doFilter(any(), any());
+            verify(filterChain).doFilter(request, response);
         }
 
         @Test
-        @DisplayName("should delegate expired token exception to resolver")
-        void shouldDelegateExpiredException() throws Exception {
-            MockHttpServletRequest request = new MockHttpServletRequest();
-            request.addHeader("Authorization", "Bearer expired.token");
+        @DisplayName("should continue anonymously when token is expired")
+        void shouldContinueWhenExpiredToken() throws Exception {
+            MockHttpServletRequest request = requestWithBearer("expired.token");
             MockHttpServletResponse response = new MockHttpServletResponse();
 
-            when(jwtService.extractUserId("expired.token"))
-                .thenThrow(new io.jsonwebtoken.ExpiredJwtException(null, null, "Token expired"));
+            when(jwtService.extractAccessTokenUserId("expired.token"))
+                .thenThrow(new ExpiredJwtException(null, null, "Token expired"));
 
             filter.doFilterInternal(request, response, filterChain);
 
-            verify(handlerExceptionResolver).resolveException(eq(request), eq(response), eq(null), any(io.jsonwebtoken.ExpiredJwtException.class));
+            assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+            verify(filterChain).doFilter(request, response);
         }
 
         @Test
-        @DisplayName("should delegate signature exception to resolver")
-        void shouldDelegateSignatureException() throws Exception {
-            MockHttpServletRequest request = new MockHttpServletRequest();
-            request.addHeader("Authorization", "Bearer tampered.token");
+        @DisplayName("should continue anonymously when token is not an ACCESS token")
+        void shouldContinueWhenTokenTypeIsNotAccess() throws Exception {
+            MockHttpServletRequest request = requestWithBearer("unsubscribe.token");
             MockHttpServletResponse response = new MockHttpServletResponse();
 
-            when(jwtService.extractUserId("tampered.token"))
-                .thenThrow(new io.jsonwebtoken.security.SignatureException("Invalid signature"));
+            when(jwtService.extractAccessTokenUserId("unsubscribe.token")).thenReturn(null);
 
             filter.doFilterInternal(request, response, filterChain);
 
-            verify(handlerExceptionResolver).resolveException(eq(request), eq(response), eq(null), any(io.jsonwebtoken.security.SignatureException.class));
+            assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+            verify(customUserDetailService, never()).loadByUserId(anyLong());
+            verify(filterChain).doFilter(request, response);
         }
-    }
-
-    // ======================== USER NOT FOUND ========================
-
-    @Nested
-    @DisplayName("User resolution")
-    class UserResolution {
 
         @Test
-        @DisplayName("should delegate exception when user not found for userId in token")
-        void shouldDelegateWhenUserNotFound() throws Exception {
-            MockHttpServletRequest request = new MockHttpServletRequest();
-            request.addHeader("Authorization", "Bearer " + VALID_TOKEN);
+        @DisplayName("should continue anonymously when user no longer exists")
+        void shouldContinueWhenUserNotFound() throws Exception {
+            MockHttpServletRequest request = requestWithBearer(VALID_TOKEN);
             MockHttpServletResponse response = new MockHttpServletResponse();
 
-            when(jwtService.extractUserId(VALID_TOKEN)).thenReturn(USER_ID);
+            when(jwtService.extractAccessTokenUserId(VALID_TOKEN)).thenReturn(USER_ID);
             when(customUserDetailService.loadByUserId(USER_ID))
-                .thenThrow(new com.cards.api.exception.ResourceNotFoundException("User not found"));
+                .thenThrow(new ResourceNotFoundException("User not found"));
 
             filter.doFilterInternal(request, response, filterChain);
 
-            verify(handlerExceptionResolver).resolveException(eq(request), eq(response), eq(null),
-                any(com.cards.api.exception.ResourceNotFoundException.class));
+            assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+            verify(filterChain).doFilter(request, response);
         }
     }
 }

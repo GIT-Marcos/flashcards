@@ -46,10 +46,6 @@ management:
     health:
       probes:
         enabled: true
-  metrics:
-    auth:
-      username: ${METRICS_USERNAME}
-      password: ${METRICS_PASSWORD}
 
 # SPRINGDOC OPENAPI (deshabilitado en free-tier)
 springdoc:

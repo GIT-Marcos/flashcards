@@ -1,7 +1,7 @@
 package com.cards.api.security;
 
 import com.cards.api.config.properties.RateLimitingConfig;
-import com.cards.api.exception.TooManyRequestsException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import io.github.bucket4j.Bandwidth;
@@ -11,19 +11,26 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.jspecify.annotations.NonNull;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.net.URI;
 
 @Component
 public class RateLimitingFilter extends OncePerRequestFilter {
 
+    private static final String TOO_MANY_REQUESTS_TYPE =
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/429";
+
     private final RateLimitingConfig rateLimitingConfig;
+    private final ObjectMapper objectMapper;
     private final Cache<String, Bucket> buckets;
 
-    public RateLimitingFilter(RateLimitingConfig rateLimitingConfig) {
+    public RateLimitingFilter(RateLimitingConfig rateLimitingConfig, ObjectMapper objectMapper) {
         this.rateLimitingConfig = rateLimitingConfig;
+        this.objectMapper = objectMapper;
         this.buckets = Caffeine.newBuilder()
                 .maximumSize(rateLimitingConfig.getCache().getMaximumSize())
                 .expireAfterAccess(rateLimitingConfig.getCache().getExpireAfterAccess())
@@ -32,8 +39,7 @@ public class RateLimitingFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(@NonNull HttpServletRequest request) {
-        String path = request.getServletPath();
-        return !path.startsWith("/auth/");
+        return !pathOf(request).startsWith("/auth/");
     }
 
     @Override
@@ -44,7 +50,7 @@ public class RateLimitingFilter extends OncePerRequestFilter {
     ) throws ServletException, IOException {
 
         String clientIp = request.getRemoteAddr();
-        String path = request.getServletPath();
+        String path = pathOf(request);
         String bucketKey = clientIp + ":" + path;
 
         Bucket bucket = buckets.get(bucketKey, k -> createBucket(path));
@@ -53,11 +59,22 @@ public class RateLimitingFilter extends OncePerRequestFilter {
             filterChain.doFilter(request, response);
         } else {
             int retryAfter = (int) rateLimitingConfig.getAuth().getForPath(path).getRefillPeriod().getSeconds();
-            throw new TooManyRequestsException(
-                    "Too many requests. Please try again in " + retryAfter + " seconds.",
-                    retryAfter
+            response.setHeader("Retry-After", String.valueOf(retryAfter));
+            ProblemDetailWriter.write(
+                objectMapper,
+                request,
+                response,
+                HttpStatus.TOO_MANY_REQUESTS,
+                "Too Many Requests",
+                "Too many requests. Please try again in " + retryAfter + " seconds.",
+                URI.create(TOO_MANY_REQUESTS_TYPE)
             );
         }
+    }
+
+    private String pathOf(HttpServletRequest request) {
+        String servletPath = request.getServletPath();
+        return (servletPath == null || servletPath.isBlank()) ? request.getRequestURI() : servletPath;
     }
 
     private Bucket createBucket(String path) {

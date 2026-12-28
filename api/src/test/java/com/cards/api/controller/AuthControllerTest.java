@@ -12,6 +12,7 @@ import com.cards.api.dto.response.ResetPasswordResponse;
 import com.cards.api.dto.response.SignupResponse;
 import com.cards.api.exception.domain.DuplicatedUserEmailException;
 import com.cards.api.exception.domain.DuplicatedUsernameException;
+import com.cards.api.exception.domain.InvalidRefreshTokenException;
 import com.cards.api.exception.domain.InvalidResetPasswordTokenException;
 import com.cards.api.exception.domain.InvalidTimeZoneException;
 import com.cards.api.infraestructure.config.Config;
@@ -34,6 +35,7 @@ import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @WebMvcTest(AuthController.class)
@@ -458,6 +460,32 @@ class AuthControllerTest {
                 .content(body))
                 .hasStatus(HttpStatus.BAD_REQUEST);
         }
+
+        @Test
+        @DisplayName("should return 400 ProblemDetail when request body is malformed JSON")
+        void shouldReturn400WhenRequestBodyIsMalformedJson() {
+            var result = assertThat(mvc.post().uri("/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{invalid"));
+            result.hasStatus(HttpStatus.BAD_REQUEST);
+            result.headers().hasHeaderSatisfying("Content-Type", values ->
+                assertThat(values).anyMatch(v -> v.contains("application/problem+json")));
+            result.bodyJson().extractingPath("$.title").asString().isEqualTo("Bad Request");
+            result.bodyJson().extractingPath("$.detail").asString().isEqualTo("Failed to read request");
+        }
+
+        @Test
+        @DisplayName("should return 400 ProblemDetail when request body is missing")
+        void shouldReturn400WhenRequestBodyIsMissing() {
+            var result = assertThat(mvc.post().uri("/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(""));
+            result.hasStatus(HttpStatus.BAD_REQUEST);
+            result.headers().hasHeaderSatisfying("Content-Type", values ->
+                assertThat(values).anyMatch(v -> v.contains("application/problem+json")));
+            result.bodyJson().extractingPath("$.title").asString().isEqualTo("Bad Request");
+            result.bodyJson().extractingPath("$.detail").asString().isEqualTo("Failed to read request");
+        }
     }
 
     // ======================== REFRESH TOKEN ========================
@@ -486,14 +514,16 @@ class AuthControllerTest {
         }
 
         @Test
-        @DisplayName("should delegate exception when refresh token is invalid")
+        @DisplayName("should return 401 and clear cookie when refresh token is invalid")
         void shouldReturn401WhenTokenInvalid() {
             when(authService.refreshToken(anyString()))
-                .thenThrow(new BadCredentialsException("Invalid token"));
+                .thenThrow(new InvalidRefreshTokenException("Invalid refresh token"));
 
-            assertThat(mvc.post().uri("/auth/refresh-token")
-                .cookie(new jakarta.servlet.http.Cookie("refresh_token", "invalid-token")))
-                .hasStatus(HttpStatus.UNAUTHORIZED);
+            var result = assertThat(mvc.post().uri("/auth/refresh-token")
+                .cookie(new jakarta.servlet.http.Cookie("refresh_token", "invalid-token")));
+            result.hasStatus(HttpStatus.UNAUTHORIZED);
+            result.headers().hasHeaderSatisfying("Set-Cookie", values ->
+                assertThat(values).anyMatch(v -> v.contains("Max-Age=0")));
         }
     }
 
@@ -509,6 +539,17 @@ class AuthControllerTest {
             var result = assertThat(mvc.post().uri("/auth/logout"));
             result.hasStatus(HttpStatus.NO_CONTENT);
             result.containsHeader("Set-Cookie");
+        }
+
+        @Test
+        @DisplayName("should revoke current session when refresh cookie is present")
+        void shouldRevokeSessionWhenCookiePresent() {
+            var result = assertThat(mvc.post().uri("/auth/logout")
+                .cookie(new jakarta.servlet.http.Cookie("refresh_token", VALID_REFRESH_TOKEN)));
+            result.hasStatus(HttpStatus.NO_CONTENT);
+            result.headers().hasHeaderSatisfying("Set-Cookie", values ->
+                assertThat(values).anyMatch(v -> v.contains("Max-Age=0")));
+            verify(authService).logout(VALID_REFRESH_TOKEN);
         }
     }
 

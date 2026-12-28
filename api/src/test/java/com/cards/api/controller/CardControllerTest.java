@@ -108,7 +108,7 @@ class CardControllerTest {
         }
 
         @Test
-        @DisplayName("should return 403 without authentication")
+        @DisplayName("should return 401 without authentication")
         void shouldReturn403() {
             String body = """
                 {
@@ -120,7 +120,7 @@ class CardControllerTest {
             assertThat(mvc.post().uri("/cards/deck/{deckId}", DECK_ID)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body))
-                .hasStatus(HttpStatus.FORBIDDEN);
+                .hasStatus(HttpStatus.UNAUTHORIZED);
         }
 
         @Test
@@ -226,7 +226,7 @@ class CardControllerTest {
         }
 
         @Test
-        @DisplayName("should return 403 without authentication")
+        @DisplayName("should return 401 without authentication")
         void shouldReturn403() {
             String body = """
                 {
@@ -237,7 +237,7 @@ class CardControllerTest {
             assertThat(mvc.patch().uri("/cards/{cardId}", CARD_ID)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body))
-                .hasStatus(HttpStatus.FORBIDDEN);
+                .hasStatus(HttpStatus.UNAUTHORIZED);
         }
 
         @Test
@@ -335,10 +335,10 @@ class CardControllerTest {
         }
 
         @Test
-        @DisplayName("should return 403 without authentication")
+        @DisplayName("should return 401 without authentication")
         void shouldReturn403() {
             assertThat(mvc.delete().uri("/cards/{cardId}", CARD_ID))
-                .hasStatus(HttpStatus.FORBIDDEN);
+                .hasStatus(HttpStatus.UNAUTHORIZED);
         }
     }
 
@@ -373,10 +373,10 @@ class CardControllerTest {
         }
 
         @Test
-        @DisplayName("should return 403 without authentication")
+        @DisplayName("should return 401 without authentication")
         void shouldReturn403() {
             assertThat(mvc.get().uri("/cards/{cardId}", CARD_ID))
-                .hasStatus(HttpStatus.FORBIDDEN);
+                .hasStatus(HttpStatus.UNAUTHORIZED);
         }
     }
 
@@ -396,10 +396,10 @@ class CardControllerTest {
         }
 
         @Test
-        @DisplayName("should return 403 without authentication")
+        @DisplayName("should return 401 without authentication")
         void shouldReturn403() {
             assertThat(mvc.get().uri("/cards/deck/{deckId}", DECK_ID))
-                .hasStatus(HttpStatus.FORBIDDEN);
+                .hasStatus(HttpStatus.UNAUTHORIZED);
         }
     }
 
@@ -419,10 +419,10 @@ class CardControllerTest {
         }
 
         @Test
-        @DisplayName("should return 403 without authentication")
+        @DisplayName("should return 401 without authentication")
         void shouldReturn403() {
             assertThat(mvc.get().uri("/cards/deck/{deckId}/pending", DECK_ID))
-                .hasStatus(HttpStatus.FORBIDDEN);
+                .hasStatus(HttpStatus.UNAUTHORIZED);
         }
     }
 }
