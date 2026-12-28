@@ -158,7 +158,7 @@
     "languageDescription": "Choose your interface language",
     "timezone": "Timezone",
     "timezoneStored": "Stored: {{zone}}",
-    "timezoneChanged": "Your timezone has changed to {{browser}}. It will be updated on your next login or review.",
+    "timezoneChanged": "Your timezone has changed to {{browser}}. Sign out and sign in again to update it.",
     "timezoneHint": "The server uses your timezone to schedule notifications at your preferred hour."
   },
   "quality": {

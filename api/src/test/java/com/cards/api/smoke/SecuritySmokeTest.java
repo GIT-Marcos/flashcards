@@ -25,6 +25,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestTemplate;
 
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.nio.charset.StandardCharsets;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,7 +46,7 @@ import static org.mockito.Mockito.doNothing;
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = {
-        "application.security.jwt.secret-key=smokeTestSecretKeyThatIsLongEnoughForHS256Algorithm!!",
+        "application.security.jwt.secret-key=MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=",
         "application.security.jwt.expiration=900000",
         "application.security.jwt.refresh-token.expiration=604800000",
         "application.notifications.send-at-hour=9",
@@ -115,6 +118,26 @@ class SecuritySmokeTest {
 
     private String url(String path) {
         return "http://localhost:" + port + path;
+    }
+
+    /**
+     * Posts a login request with HttpURLConnection and returns the raw error body.
+     * RestTemplate does not reliably expose the 401 problem+json body in this smoke setup.
+     */
+    private String postLoginBody(String username, String password) throws Exception {
+        HttpURLConnection connection = (HttpURLConnection) new java.net.URL(url("/auth/login")).openConnection();
+        connection.setRequestMethod("POST");
+        connection.setRequestProperty("Content-Type", "application/json");
+        connection.setDoOutput(true);
+        connection.getOutputStream().write(objectMapper.writeValueAsBytes(new LoginRequest(username, password)));
+
+        int status = connection.getResponseCode();
+        InputStream stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
+        String body = (stream == null) ? "" : new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+        connection.disconnect();
+
+        assertThat(status).isEqualTo(HttpStatus.UNAUTHORIZED.value());
+        return body;
     }
 
     // ================================================================== //
@@ -430,22 +453,27 @@ class SecuritySmokeTest {
     class AuthenticationFailures {
 
         @Test
-        @DisplayName("POST /auth/login should return 401 for wrong password")
-        void loginShouldReturn401ForWrongPassword() {
-            HttpHeaders headers = new HttpHeaders();
-            headers.setContentType(MediaType.APPLICATION_JSON);
+        @DisplayName("POST /auth/login should return 401 generic ProblemDetail for unknown user")
+        void loginShouldReturn401ForUnknownUser() throws Exception {
+            String body = postLoginBody("doesnotexist", "WrongPass123!");
 
-            LoginRequest loginReq = new LoginRequest("doesnotexist", "WrongPass123!");
+            assertThat(body)
+                .contains("\"title\":\"Invalid Credentials\"")
+                .contains("\"The username or password is incorrect.\"")
+                .doesNotContain("User not found");
+        }
 
-            assertThatThrownBy(() -> restTemplate.exchange(
-                url("/auth/login"),
-                HttpMethod.POST,
-                new HttpEntity<>(loginReq, headers),
-                String.class
-            ))
-                .isInstanceOf(HttpClientErrorException.class)
-                .satisfies(e -> assertThat(((HttpClientErrorException) e).getStatusCode())
-                    .isEqualTo(HttpStatus.UNAUTHORIZED));
+        @Test
+        @DisplayName("POST /auth/login should return same 401 generic ProblemDetail for wrong password")
+        void loginShouldReturn401ForWrongPassword() throws Exception {
+            createUserDirectly("wrongpwduser", "wrongpwduser@test.com", "ValidPass123!");
+
+            String body = postLoginBody("wrongpwduser", "WrongPass123!");
+
+            assertThat(body)
+                .contains("\"title\":\"Invalid Credentials\"")
+                .contains("\"The username or password is incorrect.\"")
+                .doesNotContain("User not found");
         }
 
         @Test

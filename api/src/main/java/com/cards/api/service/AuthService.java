@@ -12,6 +12,7 @@ import com.cards.api.dto.response.AuthResponse;
 import com.cards.api.dto.response.ForgotPasswordResponse;
 import com.cards.api.dto.response.ResetPasswordResponse;
 import com.cards.api.dto.response.SignupResponse;
+import com.cards.api.entity.PendingRegistration;
 import com.cards.api.entity.User;
 import com.cards.api.exception.domain.*;
 import com.cards.api.mapper.SecurityUserMapper;
@@ -23,8 +24,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -81,6 +82,41 @@ public class AuthService {
         if (userRepository.existsByEmailIgnoreCase(request.email().toLowerCase(Locale.ROOT)))
             throw new DuplicatedUserEmailException(request.email());
 
+        Optional<PendingRegistration> pendingByEmail =
+                pendingRegistrationService.findActiveByEmailIgnoreCase(request.email());
+        Optional<PendingRegistration> pendingByUsername =
+                pendingRegistrationService.findActiveByUsernameIgnoreCase(request.username());
+
+        if (pendingByEmail.isPresent() || pendingByUsername.isPresent()) {
+            boolean exactMatch = pendingByEmail.isPresent()
+                    && pendingByUsername.isPresent()
+                    && pendingByEmail.get().getId().equals(pendingByUsername.get().getId())
+                    && pendingByEmail.get().getEmail().equalsIgnoreCase(request.email())
+                    && pendingByEmail.get().getUsername().equalsIgnoreCase(request.username())
+                    && passwordEncoder.matches(request.password(), pendingByEmail.get().getPasswordHash());
+
+            if (exactMatch) {
+                try {
+                    String token = pendingRegistrationService.rotateVerificationToken(pendingByEmail.get());
+                    String verificationUrl =
+                            properties.getNotifications().getApiUrl() + "/auth/confirm?token=" + token;
+                    emailService.sendVerificationEmail(
+                            pendingByEmail.get().getEmail(),
+                            pendingByEmail.get().getUsername(),
+                            verificationUrl
+                    );
+                } catch (DataIntegrityViolationException ex) {
+                    log.warn("Failed to resend pending verification for email={}; no email sent for this request",
+                            pendingByEmail.get().getEmail(), ex);
+                }
+            }
+            // Conflicto (datos distintos o password no coincide): respuesta genérica sin modificar ni enviar nada.
+            return new SignupResponse(
+                    "Se ha enviado un email de verificación a " + request.email()
+                            + ". Revisa tu bandeja de entrada."
+            );
+        }
+
         String passwordHash = passwordEncoder.encode(request.password());
         try {
             String token = pendingRegistrationService.createPending(
@@ -112,7 +148,12 @@ public class AuthService {
         String token = jwtService.generatePasswordResetToken(user.getId(), fingerprint);
 
         String resetUrl = properties.getNotifications().getAppUrl() + "/auth/reset-password?token=" + token;
-        emailService.sendPasswordResetEmail(user.getEmail(), user.getUsername(), resetUrl);
+        try {
+            emailService.sendPasswordResetEmail(user.getEmail(), user.getUsername(), resetUrl);
+        } catch (Exception ex) {
+            log.warn("Failed to send password reset email to user {}: {}",
+                    user.getUsername(), ex.getMessage(), ex);
+        }
 
         return new ForgotPasswordResponse(
                 "If an account with that email exists, a password reset link has been sent."
@@ -168,7 +209,7 @@ public class AuthService {
 
         // 2. Si llegamos aquí, las credenciales son correctas
         User user = userRepository.findByUsernameIgnoreCase(request.username())
-                .orElseThrow(() -> new UsernameNotFoundException("User not found"));
+                .orElseThrow(() -> new BadCredentialsException("Bad credentials"));
 
         // 3. Generar el accessToken con el userId incluido
         SecurityUser securityUser = securityUserMapper.toSecurityUser(user);

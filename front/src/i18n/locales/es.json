@@ -158,7 +158,7 @@
     "languageDescription": "Elige el idioma de la interfaz",
     "timezone": "Zona horaria",
     "timezoneStored": "Almacenada: {{zone}}",
-    "timezoneChanged": "Tu zona horaria ha cambiado a {{browser}}. Se actualizará en tu próximo inicio de sesión o revisión.",
+    "timezoneChanged": "Tu zona horaria ha cambiado a {{browser}}. Cierra sesión y vuelve a iniciar sesión para actualizarla.",
     "timezoneHint": "El servidor usa tu zona horaria para programar notificaciones a tu hora preferida."
   },
   "quality": {

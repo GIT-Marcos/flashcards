@@ -68,10 +68,6 @@ management:
     web:
       exposure:
         include: health,info,prometheus,metrics,env,threaddump,loggers
-  metrics:
-    auth:
-      username: ${METRICS_USERNAME}
-      password: ${METRICS_PASSWORD}
 
 # SPRINGDOC OPENAPI
 springdoc:

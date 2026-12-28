@@ -11,6 +11,7 @@ import com.cards.api.dto.response.AuthResponse;
 import com.cards.api.dto.response.ForgotPasswordResponse;
 import com.cards.api.dto.response.ResetPasswordResponse;
 import com.cards.api.dto.response.SignupResponse;
+import com.cards.api.entity.PendingRegistration;
 import com.cards.api.entity.User;
 import com.cards.api.exception.domain.*;
 import com.cards.api.mapper.SecurityUserMapper;
@@ -37,7 +38,6 @@ import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.util.List;
@@ -133,6 +133,24 @@ class AuthServiceTest {
         return new ResetPasswordRequest(RESET_TOKEN, NEW_PASSWORD);
     }
 
+    private void givenNoActivePending() {
+        when(pendingRegistrationService.findActiveByEmailIgnoreCase(anyString())).thenReturn(Optional.empty());
+        when(pendingRegistrationService.findActiveByUsernameIgnoreCase(anyString())).thenReturn(Optional.empty());
+    }
+
+    private PendingRegistration pendingFor(Long id, String username, String email) {
+        PendingRegistration pending = PendingRegistration.builder()
+                .username(username)
+                .email(email)
+                .passwordHash(ENCODED_PASSWORD)
+                .zoneInfo("America/Buenos_Aires")
+                .tokenHash("fixture-token-hash")
+                .expiresAt(java.time.Instant.now().plusSeconds(3600))
+                .build();
+        pending.setId(id);
+        return pending;
+    }
+
     // ======================== SIGNUP ========================
 
     @Nested
@@ -145,6 +163,7 @@ class AuthServiceTest {
             RegisterRequest request = validRegisterRequest();
             when(userRepository.existsByUsernameIgnoreCase("newuser")).thenReturn(false);
             when(userRepository.existsByEmailIgnoreCase("new@email.com")).thenReturn(false);
+            givenNoActivePending();
             when(passwordEncoder.encode("Str0ngP@ss!")).thenReturn(ENCODED_PASSWORD);
             when(pendingRegistrationService.createPending("newuser", "new@email.com", ENCODED_PASSWORD, "America/Buenos_Aires"))
                     .thenReturn("opaque-token-abc123");
@@ -195,6 +214,7 @@ class AuthServiceTest {
         void shouldReturnGenericResponseWhenConcurrentSignupWinsRace() {
             when(userRepository.existsByUsernameIgnoreCase("newuser")).thenReturn(false);
             when(userRepository.existsByEmailIgnoreCase("new@email.com")).thenReturn(false);
+            givenNoActivePending();
             when(passwordEncoder.encode("Str0ngP@ss!")).thenReturn(ENCODED_PASSWORD);
             when(pendingRegistrationService.createPending("newuser", "new@email.com", ENCODED_PASSWORD, "America/Buenos_Aires"))
                     .thenThrow(new DataIntegrityViolationException("uk_pending_email_lower"));
@@ -203,6 +223,76 @@ class AuthServiceTest {
 
             assertThat(response.message()).contains("new@email.com");
             verify(emailService, never()).sendVerificationEmail(any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("should rotate pending token and resend email when signup matches an active pending")
+        void shouldResendVerificationWhenExactPendingMatch() {
+            RegisterRequest request = validRegisterRequest();
+            PendingRegistration pending = pendingFor(10L, "newuser", "new@email.com");
+
+            when(userRepository.existsByUsernameIgnoreCase("newuser")).thenReturn(false);
+            when(userRepository.existsByEmailIgnoreCase("new@email.com")).thenReturn(false);
+            when(pendingRegistrationService.findActiveByEmailIgnoreCase("new@email.com"))
+                    .thenReturn(Optional.of(pending));
+            when(pendingRegistrationService.findActiveByUsernameIgnoreCase("newuser"))
+                    .thenReturn(Optional.of(pending));
+            when(passwordEncoder.matches("Str0ngP@ss!", ENCODED_PASSWORD)).thenReturn(true);
+            when(pendingRegistrationService.rotateVerificationToken(pending)).thenReturn("resend-token");
+
+            SignupResponse response = authService.signup(request);
+
+            assertThat(response.message()).contains("new@email.com");
+            verify(pendingRegistrationService).rotateVerificationToken(pending);
+            verify(emailService).sendVerificationEmail("new@email.com", "newuser",
+                    "http://localhost:8080/auth/confirm?token=resend-token");
+            verify(pendingRegistrationService, never()).createPending(any(), any(), any(), any());
+            verify(passwordEncoder, never()).encode(anyString());
+        }
+
+        @Test
+        @DisplayName("should not modify pending when username differs (generic 202, no email)")
+        void shouldIgnoreConflictingPendingWithDifferentUsername() {
+            RegisterRequest request = validRegisterRequest();
+            PendingRegistration pending = pendingFor(10L, "otheruser", "new@email.com");
+
+            when(userRepository.existsByUsernameIgnoreCase("newuser")).thenReturn(false);
+            when(userRepository.existsByEmailIgnoreCase("new@email.com")).thenReturn(false);
+            when(pendingRegistrationService.findActiveByEmailIgnoreCase("new@email.com"))
+                    .thenReturn(Optional.of(pending));
+            when(pendingRegistrationService.findActiveByUsernameIgnoreCase("newuser"))
+                    .thenReturn(Optional.empty());
+
+            SignupResponse response = authService.signup(request);
+
+            assertThat(response.message()).contains("new@email.com");
+            verify(pendingRegistrationService, never()).rotateVerificationToken(any());
+            verify(pendingRegistrationService, never()).createPending(any(), any(), any(), any());
+            verify(emailService, never()).sendVerificationEmail(any(), any(), any());
+            verify(passwordEncoder, never()).encode(anyString());
+        }
+
+        @Test
+        @DisplayName("should not modify pending when password does not match (generic 202, no email)")
+        void shouldIgnoreConflictingPendingWithDifferentPassword() {
+            RegisterRequest request = validRegisterRequest();
+            PendingRegistration pending = pendingFor(10L, "newuser", "new@email.com");
+
+            when(userRepository.existsByUsernameIgnoreCase("newuser")).thenReturn(false);
+            when(userRepository.existsByEmailIgnoreCase("new@email.com")).thenReturn(false);
+            when(pendingRegistrationService.findActiveByEmailIgnoreCase("new@email.com"))
+                    .thenReturn(Optional.of(pending));
+            when(pendingRegistrationService.findActiveByUsernameIgnoreCase("newuser"))
+                    .thenReturn(Optional.of(pending));
+            when(passwordEncoder.matches("Str0ngP@ss!", ENCODED_PASSWORD)).thenReturn(false);
+
+            SignupResponse response = authService.signup(request);
+
+            assertThat(response.message()).contains("new@email.com");
+            verify(pendingRegistrationService, never()).rotateVerificationToken(any());
+            verify(pendingRegistrationService, never()).createPending(any(), any(), any(), any());
+            verify(emailService, never()).sendVerificationEmail(any(), any(), any());
+            verify(passwordEncoder, never()).encode(anyString());
         }
     }
 
@@ -263,13 +353,13 @@ class AuthServiceTest {
         }
 
         @Test
-        @DisplayName("should throw UsernameNotFoundException when user not found after auth")
+        @DisplayName("should throw BadCredentialsException when user not found after auth")
         void shouldThrowWhenUserNotFoundAfterAuth() {
             LoginRequest request = validLoginRequest();
             when(userRepository.findByUsernameIgnoreCase("testuser")).thenReturn(Optional.empty());
 
             assertThatThrownBy(() -> authService.login(request, null))
-                    .isInstanceOf(UsernameNotFoundException.class);
+                    .isInstanceOf(BadCredentialsException.class);
         }
     }
 
@@ -378,8 +468,8 @@ class AuthServiceTest {
         }
 
         @Test
-        @DisplayName("should propagate exception when email service fails")
-        void shouldPropagateWhenEmailServiceFails() {
+        @DisplayName("should return generic response and log when email service fails")
+        void shouldReturnGenericWhenEmailServiceFails() {
             ForgotPasswordRequest request = forgotPasswordRequest();
             User user = persistedUser();
             when(userRepository.findByEmailIgnoreCase("new@email.com")).thenReturn(Optional.of(user));
@@ -388,9 +478,10 @@ class AuthServiceTest {
             doThrow(new RuntimeException("Email failed")).when(emailService)
                     .sendPasswordResetEmail(any(), any(), any());
 
-            assertThatThrownBy(() -> authService.forgotPassword(request))
-                    .isInstanceOf(RuntimeException.class)
-                    .hasMessage("Email failed");
+            ForgotPasswordResponse response = authService.forgotPassword(request);
+
+            assertThat(response.message()).contains("password reset link has been sent");
+            verify(emailService).sendPasswordResetEmail(any(), any(), any());
         }
     }
 
