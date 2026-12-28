@@ -3,21 +3,18 @@ package com.cards.api.service;
 import com.cards.api.config.properties.ApplicationProperties;
 import com.cards.api.entity.RefreshToken;
 import com.cards.api.repo.RefreshTokenRepository;
+import com.cards.api.util.Sha256Utils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
-import java.util.HexFormat;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -60,7 +57,7 @@ public class RefreshTokenService {
         RefreshToken refreshToken = new RefreshToken(
                 UUID.randomUUID(),
                 userId,
-                sha256Hex(rawToken),
+                Sha256Utils.sha256Hex(rawToken),
                 now.plusMillis(refreshExpirationMillis())
         );
         refreshTokenRepository.save(refreshToken);
@@ -74,7 +71,7 @@ public class RefreshTokenService {
         }
 
         Instant now = clock.instant();
-        Optional<RefreshToken> found = refreshTokenRepository.findByTokenHashForUpdate(sha256Hex(rawToken));
+        Optional<RefreshToken> found = refreshTokenRepository.findByTokenHashForUpdate(Sha256Utils.sha256Hex(rawToken));
         if (found.isEmpty()) {
             return Optional.empty();
         }
@@ -96,7 +93,7 @@ public class RefreshTokenService {
         RefreshToken next = new RefreshToken(
                 current.getFamilyId(),
                 current.getUserId(),
-                sha256Hex(newRawToken),
+                Sha256Utils.sha256Hex(newRawToken),
                 now.plusMillis(refreshExpirationMillis())
         );
         refreshTokenRepository.save(next);
@@ -112,7 +109,7 @@ public class RefreshTokenService {
         if (rawToken == null || rawToken.isBlank()) {
             return;
         }
-        refreshTokenRepository.findByTokenHash(sha256Hex(rawToken)).ifPresent(token ->
+        refreshTokenRepository.findByTokenHash(Sha256Utils.sha256Hex(rawToken)).ifPresent(token ->
                 refreshTokenRepository.revokeFamily(token.getFamilyId(), clock.instant())
         );
     }
@@ -141,15 +138,5 @@ public class RefreshTokenService {
         byte[] bytes = new byte[TOKEN_BYTES];
         secureRandom.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-    }
-
-    private String sha256Hex(String value) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest(value.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 not available", e);
-        }
     }
 }

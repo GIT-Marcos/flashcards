@@ -167,10 +167,12 @@ la disciplina del flujo vive en las skills.
 - Port: 5433 (mapped from 5432)
 - Credentials: `postgres:password`, DB: `flashcards_db`
 - Migrations: Flyway (check `src/main/resources/db/migration`)
-- V1-V9: shared across all profiles (`db/migration/`) — V8 quedó libre (reservado para la tabla de Agent Tokens, ver ADR-0006)
+- V1-V9: shared across all profiles (`db/migration/`)
     - V1: incluye tabla `pending_registrations` (verificación de email — guarda SHA-256 del token opaco + datos del
       registro pendiente, TTL 24h)
     - V6: seed de datos de prueba (1 usuario `test_user` con 7 decks, ~83 cards, 5 sesiones, ~72 reviews)
+    - V8: tabla `agent_tokens` (Agent Tokens opacos hasheados del agente IA del usuario, ver ADR-0006; sin scopes ni
+      expiry — la revocación manual es el único control de vida útil; máx 5 activos por usuario)
     - V9: tabla `refresh_tokens` (refresh tokens opacos hasheados, familias, rotación/revocación, TTL deslizante 7d)
 - V5 uses Flyway placeholders (`${ADMIN_USERNAME}`, `${ADMIN_EMAIL}`, etc.) resolved from each profile's YAML
     - Dev config: ver `.env.example` — variables inyectadas por el IDE vía `.env`
@@ -195,7 +197,7 @@ Required for `prod`: `DB_URL`, `DB_USER`, `DB_PASSWORD`, `JWT_SECRET_KEY`, `PWD_
 |--------------------|------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------|
 | `permitAll`        | `/auth/**`, `/unsubscribe/**`, `/webhook/**`, `/v3/api-docs/**`, `/swagger-ui/**`, `/actuator/health`, `/actuator/health/**` | Auth, Unsubscribe, Webhook, Swagger, Health |
 | `hasRole('ADMIN')` | `/actuator/**` (non-health), `/admin/**`                                                                                     | Admin                                       |
-| `authenticated`    | All other requests                                                                                                           | Users, Decks, Cards, Reviews, Sessions      |
+| `authenticated`    | All other requests                                                                                                           | Users, Agent Tokens, Decks, Cards, Reviews, Sessions |
 
 > Refresh token is an opaque (non-JWT) random token stored hashed (SHA-256) in `refresh_tokens`, rotated on every
 > refresh and revoked on logout/reset/password change (see ADR-0005). It is set as `httpOnly` cookie with
@@ -225,6 +227,18 @@ Required for `prod`: `DB_URL`, `DB_USER`, `DB_PASSWORD`, `JWT_SECRET_KEY`, `PWD_
 | `GET`    | `/users/me` | —                  | `UserResponse` | Current user profile                 |
 | `PATCH`  | `/users/me` | `PatchUserRequest` | `UserResponse` | Partial update (all fields optional) |
 | `DELETE` | `/users/me` | —                  | `Void` (204)   | Permanently deletes own account      |
+
+## Agent Token Controller (`/users/me/agent-tokens`) — authenticated
+
+Agent Tokens (ADR-0006): credenciales opacas `fat_` + ≥256 bits aleatorios, guardadas solo como SHA-256; el valor en
+claro se devuelve una sola vez, en la respuesta del POST de creación. Sin scopes ni expiry — la revocación manual es el
+único control de vida útil. Máximo 5 tokens activos por usuario (los revocados no cuentan para el cap).
+
+| Method   | Path                               | Request                   | Response                            | Notes                                                                                          |
+|----------|------------------------------------|---------------------------|-------------------------------------|------------------------------------------------------------------------------------------------|
+| `POST`   | `/users/me/agent-tokens`           | `CreateAgentTokenRequest` | `AgentTokenCreatedResponse` (201)   | Devuelve `{token (una vez), id, name, createdAt}`; el 6º token activo falla con 409              |
+| `GET`    | `/users/me/agent-tokens`           | —                         | `List<AgentTokenResponse>` (200)    | Solo tokens activos: `{id, name, createdAt, lastUsedAt}` — jamás el valor ni el hash            |
+| `DELETE` | `/users/me/agent-tokens/{tokenId}` | —                         | `Void` (204)                        | Revoca el token (idempotente); id desconocido o de otro usuario → 404 genérico (sin IDOR)       |
 
 ## Deck Controller (`/decks`) — authenticated
 
