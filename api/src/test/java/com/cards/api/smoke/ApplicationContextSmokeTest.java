@@ -45,7 +45,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Mail and scheduling are configured with dummy values to prevent startup failures.</p>
  */
 @SpringBootTest(properties = {
-    "application.security.jwt.secret-key=smokeTestSecretKeyThatIsLongEnoughForHS256Algorithm!!",
+    "application.security.jwt.secret-key=MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=",
     "application.security.jwt.expiration=900000",
     "application.security.jwt.refresh-token.expiration=604800000",
     "application.security.verification-token-expiration=86400000",

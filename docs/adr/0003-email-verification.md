@@ -99,8 +99,10 @@ constraints and resolve concurrent signups.
 
 - **No sensitive data in the token**: The opaque token carries nothing decodable. The BCrypt hash never leaves the
   server — it moves from the signup request straight into `pending_registrations`.
-- **Single-use**: The pending row is deleted in the same transaction that creates the user. Requesting signup again
-  replaces the pending row, invalidating any previously emailed token.
+- **Single-use**: The pending row is deleted in the same transaction that creates the user. If an active pending
+  registration already exists for the same email + username **and** the submitted password matches the stored hash,
+  signup rotates only the verification token and resends the email. Conflicting pendings are left untouched and
+  signup returns the same generic 202 (prevents pre-hijacking without revealing pending state).
 - **Database compromise**: Token storage is hashed (SHA-256) — stolen rows cannot be turned into valid confirmation
   links.
 - **Account enumeration**: Signup always returns the same generic message regardless of whether the email exists: *"Se
@@ -129,6 +131,26 @@ Files modified in this revision:
 - `service/AuthService.java` — `signup()` stores the pending registration
 - `service/VerificationService.java` — consumes the pending row instead of JWT claims
 - `util/TokenType.java` — `VERIFY_EMAIL` constant removed
+
+## Revision (2026-12): safe resend of pending registrations
+
+Signup no longer deletes an existing pending registration by email/username before inserting a new one. That
+previous behavior allowed a third party to overwrite someone else's pending row (with an attacker-chosen password)
+and trigger a fresh verification email — an account pre-hijacking vector.
+
+New policy:
+
+1. No active pending → create a new one (as before).
+2. Active pending with identical email + username **and** matching password → rotate `token_hash` + `expires_at` and
+   resend the verification email to the stored address.
+3. Any other conflict → return the same generic 202 without modifying the pending row or sending email.
+
+Files touched in this revision:
+
+- `repo/PendingRegistrationRepository.java` — `findByEmailIgnoreCase` / `findByUsernameIgnoreCase`
+- `service/PendingRegistrationService.java` — `findActiveByEmailIgnoreCase`, `findActiveByUsernameIgnoreCase`,
+  `rotateVerificationToken`; `createPending` no longer deletes by email/username
+- `service/AuthService.java` — resend/conflict orchestration in `signup()`
 
 ## Files Modified/Created
 

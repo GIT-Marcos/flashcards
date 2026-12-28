@@ -66,6 +66,36 @@ class JwtServiceTest {
         securityUser = new SecurityUser(1L, "testuser", "test@email.com", "hashedPwd", "America/Buenos_Aires", authorities);
     }
 
+    // ======================== CONSTRUCTOR (FAIL FAST) ========================
+
+    @Nested
+    @DisplayName("constructor")
+    class Constructor {
+
+        @Test
+        @DisplayName("should fail fast when secret key is not valid Base64")
+        void shouldFailWhenSecretIsNotBase64() {
+            var properties = new ApplicationProperties();
+            properties.getSecurity().getJwt().setSecretKey("not-a-valid-base64-key");
+
+            assertThatThrownBy(() -> new JwtService(properties, clock))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("valid Base64");
+        }
+
+        @Test
+        @DisplayName("should fail fast when secret key decodes to less than 32 bytes")
+        void shouldFailWhenSecretIsTooShort() {
+            var properties = new ApplicationProperties();
+            properties.getSecurity().getJwt().setSecretKey(
+                    Base64.getEncoder().encodeToString(new byte[16]));
+
+            assertThatThrownBy(() -> new JwtService(properties, clock))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("at least 32 bytes");
+        }
+    }
+
     // ======================== TOKEN GENERATION ========================
 
     @Nested

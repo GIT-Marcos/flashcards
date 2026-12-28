@@ -115,15 +115,82 @@ class PendingRegistrationServiceTest {
         }
 
         @Test
-        @DisplayName("should clean up before insert")
+        @DisplayName("should clean up expired pendings before insert")
         void shouldCleanUpBeforeInsert() {
             service.createPending(USERNAME, EMAIL, PASSWORD_HASH, ZONE);
 
             InOrder inOrder = inOrder(repository);
             inOrder.verify(repository).deleteExpiredBefore(NOW);
-            inOrder.verify(repository).deleteByEmailIgnoreCase(EMAIL);
-            inOrder.verify(repository).deleteByUsernameIgnoreCase(USERNAME);
             inOrder.verify(repository).save(any());
+            verify(repository, never()).deleteByEmailIgnoreCase(any());
+            verify(repository, never()).deleteByUsernameIgnoreCase(any());
+        }
+    }
+
+    // ======================== FIND ACTIVE ========================
+
+    @Nested
+    @DisplayName("findActiveBy...")
+    class FindActive {
+
+        @Test
+        @DisplayName("findActiveByEmailIgnoreCase should return active pending")
+        void shouldReturnActivePendingByEmail() {
+            when(repository.findByEmailIgnoreCase(EMAIL))
+                    .thenReturn(Optional.of(pendingWithExpiry(NOW.plusSeconds(60))));
+
+            Optional<PendingRegistration> result = service.findActiveByEmailIgnoreCase(EMAIL);
+
+            assertThat(result).isPresent();
+        }
+
+        @Test
+        @DisplayName("findActiveByEmailIgnoreCase should ignore expired pending")
+        void shouldIgnoreExpiredPendingByEmail() {
+            when(repository.findByEmailIgnoreCase(EMAIL))
+                    .thenReturn(Optional.of(pendingWithExpiry(NOW.minusSeconds(1))));
+
+            assertThat(service.findActiveByEmailIgnoreCase(EMAIL)).isEmpty();
+        }
+
+        @Test
+        @DisplayName("findActiveByUsernameIgnoreCase should return active pending")
+        void shouldReturnActivePendingByUsername() {
+            when(repository.findByUsernameIgnoreCase(USERNAME))
+                    .thenReturn(Optional.of(pendingWithExpiry(NOW.plusSeconds(60))));
+
+            assertThat(service.findActiveByUsernameIgnoreCase(USERNAME)).isPresent();
+        }
+
+        @Test
+        @DisplayName("findActiveByUsernameIgnoreCase should return empty for unknown username")
+        void shouldReturnEmptyForUnknownUsername() {
+            when(repository.findByUsernameIgnoreCase("ghost")).thenReturn(Optional.empty());
+
+            assertThat(service.findActiveByUsernameIgnoreCase("ghost")).isEmpty();
+        }
+    }
+
+    // ======================== ROTATE TOKEN ========================
+
+    @Nested
+    @DisplayName("rotateVerificationToken")
+    class RotateToken {
+
+        @Test
+        @DisplayName("should update only token hash and expiry, returning the raw token")
+        void shouldRotateToken() {
+            PendingRegistration pending = pendingWithExpiry(NOW.minusSeconds(10));
+
+            String rawToken = service.rotateVerificationToken(pending);
+
+            assertThat(rawToken).matches("^[A-Za-z0-9_-]{43}$");
+            assertThat(pending.getTokenHash()).isEqualTo(expectedSha256Hex(rawToken));
+            assertThat(pending.getExpiresAt()).isEqualTo(NOW.plusMillis(TTL_MS));
+            assertThat(pending.getUsername()).isEqualTo(USERNAME);
+            assertThat(pending.getEmail()).isEqualTo(EMAIL);
+            assertThat(pending.getPasswordHash()).isEqualTo(PASSWORD_HASH);
+            verify(repository).save(pending);
         }
     }
 

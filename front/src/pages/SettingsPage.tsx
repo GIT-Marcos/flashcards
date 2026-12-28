@@ -25,7 +25,7 @@ import i18n from '@/i18n/config';
 
 export function SettingsPage() {
     const {t} = useTranslation();
-    const {clearAuth} = useAuth();
+    const {clearAuth, logout} = useAuth();
     const navigate = useNavigate();
     const queryClient = useQueryClient();
     const browserTimeZone = useTimeZone();
@@ -60,6 +60,11 @@ export function SettingsPage() {
     const [passwordErrors, setPasswordErrors] = useState<Partial<Record<string, string>>>({});
 
     const [deleteConfirm, setDeleteConfirm] = useState(false);
+
+    const handleTimezoneLogout = async () => {
+        await logout();
+        navigate('/login', {replace: true});
+    };
 
     useEffect(() => {
         if (user) {
@@ -242,9 +247,17 @@ export function SettingsPage() {
                         {t('settings:timezoneStored', {zone: user.zone})}
                     </p>
                     {timeZoneChanged && (
-                        <div
-                            className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-700">
-                            {t('settings:timezoneChanged', {browser: browserTimeZone})}
+                        <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-700">
+                            <p>{t('settings:timezoneChanged', {browser: browserTimeZone})}</p>
+                            <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                className="mt-2"
+                                onClick={handleTimezoneLogout}
+                            >
+                                {t('nav:logOut')}
+                            </Button>
                         </div>
                     )}
                     <p className="text-xs text-slate-400 mt-2">

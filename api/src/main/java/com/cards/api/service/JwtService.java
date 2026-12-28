@@ -7,6 +7,7 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtParser;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.io.Decoders;
+import io.jsonwebtoken.io.DecodingException;
 import io.jsonwebtoken.security.Keys;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Service;
@@ -23,10 +24,26 @@ public class JwtService {
 
     private final ApplicationProperties properties;
     private final Clock clock;
+    private final SecretKey signInKey;
 
     public JwtService(ApplicationProperties properties, Clock clock) {
         this.properties = properties;
         this.clock = clock;
+        this.signInKey = createSignInKey(properties.getSecurity().getJwt().getSecretKey());
+    }
+
+    private static SecretKey createSignInKey(String secret) {
+        byte[] keyBytes;
+        try {
+            keyBytes = Decoders.BASE64.decode(secret);
+        } catch (DecodingException ex) {
+            throw new IllegalStateException("JWT_SECRET_KEY must be valid Base64", ex);
+        }
+        if (keyBytes.length < 32) {
+            throw new IllegalStateException(
+                    "JWT_SECRET_KEY must decode to at least 32 bytes, got " + keyBytes.length);
+        }
+        return Keys.hmacShaKeyFor(keyBytes);
     }
 
     private String buildToken(Map<String, Object> extraClaims, UserDetails userDetails, long expiration) {
@@ -37,7 +54,7 @@ public class JwtService {
                 .subject(userDetails.getUsername())
                 .issuedAt(now)
                 .expiration(new Date(now.getTime() + expiration))
-                .signWith(getSignInKey(), Jwts.SIG.HS256)
+                .signWith(signInKey, Jwts.SIG.HS256)
                 .compact();
     }
 
@@ -60,7 +77,7 @@ public class JwtService {
                 .subject("unsubscribe:" + userId)
                 .issuedAt(now)
                 .expiration(new Date(now.getTime() + properties.getNotifications().getUnsubscribeTokenExpiration()))
-                .signWith(getSignInKey(), Jwts.SIG.HS256)
+                .signWith(signInKey, Jwts.SIG.HS256)
                 .compact();
     }
 
@@ -75,7 +92,7 @@ public class JwtService {
                 .subject(String.valueOf(userId))
                 .issuedAt(now)
                 .expiration(new Date(now.getTime() + properties.getSecurity().getResetTokenExpiration()))
-                .signWith(getSignInKey(), Jwts.SIG.HS256)
+                .signWith(signInKey, Jwts.SIG.HS256)
                 .compact();
     }
 
@@ -138,12 +155,7 @@ public class JwtService {
     private JwtParser buildParser() {
         return Jwts.parser()
                 .clock(() -> Date.from(clock.instant()))
-                .verifyWith(getSignInKey())
+                .verifyWith(signInKey)
                 .build();
-    }
-
-    private SecretKey getSignInKey() {
-        byte[] keyBytes = Decoders.BASE64.decode(properties.getSecurity().getJwt().getSecretKey());
-        return Keys.hmacShaKeyFor(keyBytes);
     }
 }

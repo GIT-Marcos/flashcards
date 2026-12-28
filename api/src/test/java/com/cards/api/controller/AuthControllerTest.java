@@ -460,6 +460,32 @@ class AuthControllerTest {
                 .content(body))
                 .hasStatus(HttpStatus.BAD_REQUEST);
         }
+
+        @Test
+        @DisplayName("should return 400 ProblemDetail when request body is malformed JSON")
+        void shouldReturn400WhenRequestBodyIsMalformedJson() {
+            var result = assertThat(mvc.post().uri("/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{invalid"));
+            result.hasStatus(HttpStatus.BAD_REQUEST);
+            result.headers().hasHeaderSatisfying("Content-Type", values ->
+                assertThat(values).anyMatch(v -> v.contains("application/problem+json")));
+            result.bodyJson().extractingPath("$.title").asString().isEqualTo("Bad Request");
+            result.bodyJson().extractingPath("$.detail").asString().isEqualTo("Failed to read request");
+        }
+
+        @Test
+        @DisplayName("should return 400 ProblemDetail when request body is missing")
+        void shouldReturn400WhenRequestBodyIsMissing() {
+            var result = assertThat(mvc.post().uri("/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(""));
+            result.hasStatus(HttpStatus.BAD_REQUEST);
+            result.headers().hasHeaderSatisfying("Content-Type", values ->
+                assertThat(values).anyMatch(v -> v.contains("application/problem+json")));
+            result.bodyJson().extractingPath("$.title").asString().isEqualTo("Bad Request");
+            result.bodyJson().extractingPath("$.detail").asString().isEqualTo("Failed to read request");
+        }
     }
 
     // ======================== REFRESH TOKEN ========================

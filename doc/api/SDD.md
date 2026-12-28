@@ -129,9 +129,8 @@ La seguridad de Actuator se maneja desde el `SecurityConfig` principal con JWT B
 - `/actuator/**` → requiere rol `ADMIN` vía JWT Bearer token
 - CSRF deshabilitado
 
-> El proyecto incluye `ManagementSecurityConfig` con `@ConditionalOnManagementPort(DIFFERENT)`
-> para un escenario con puerto de gestión separado, pero ningún perfil activo define
-> `management.server.port` distinto al de la API, por lo que este filtro nunca se activa.
+> No existe configuración para un puerto de gestión separado ni `httpBasic` para metrics; si se introdujera en el
+> futuro, debe diseñarse con su propio ADR y resolver el beans de seguridad sin ambigüedad.
 
 ---
 
@@ -284,13 +283,13 @@ habilitado via `@EnableJpaAuditing` en `AuditConfig`.
 
 | Método | Endpoint                | Acceso           | Descripción                                                                                |
 |--------|-------------------------|------------------|--------------------------------------------------------------------------------------------|
-| POST   | `/auth/signup`          | Público          | Inicia registro: valida datos, envía email de verificación. No crea cuenta. (202)          |
+| POST   | `/auth/signup`          | Público          | Inicia registro: valida datos y envía email de verificación. Si ya existe un pending con email+username+password idénticos, rota el token y reenvía. Ante conflictos responde 202 genérico sin modificar nada. |
 | GET    | `/auth/confirm`         | Público          | Muestra página con botón "Confirm Email" (Thymeleaf).                                      |
 | POST   | `/auth/confirm`         | Público          | Valida token JWT, crea el usuario en BD, muestra página de éxito (Thymeleaf).              |
-| POST   | `/auth/login`           | Público          | Autentica credenciales, crea una nueva familia de sesión y devuelve Access Token (JWT). El Refresh Token es opaco y se envía en cookie HttpOnly. |
+| POST   | `/auth/login`           | Público          | Autentica credenciales, crea una nueva familia de sesión y devuelve Access Token (JWT). El Refresh Token es opaco y se envía en cookie HttpOnly. Usuario inexistente y contraseña incorrecta devuelven el mismo 401 genérico (`Invalid Credentials`). |
 | POST   | `/auth/refresh-token`   | Público (Cookie) | Rota el Refresh Token opaco (revoca el presentado y emite uno nuevo en la misma familia) y devuelve nuevo Access Token. Reuso de token revocado → 401 + revocación de familia y cookie borrada. |
 | POST   | `/auth/logout`          | Público (Cookie) | Revoca la familia/sesión del refresh token actual y siempre borra la cookie refresh_token (204). |
-| POST   | `/auth/forgot-password` | Público          | Envía email de recuperación si la cuenta existe. Siempre 202 para evitar enumeración.      |
+| POST   | `/auth/forgot-password` | Público          | Envía email de recuperación si la cuenta existe. Siempre 202 para evitar enumeración; si el envío falla, se loguea y se devuelve el mismo 202.      |
 | POST   | `/auth/reset-password`  | Público          | Valida token JWT, actualiza la contraseña y revoca todas las sesiones del usuario. Token con hash validation. |
 
 #### B. Perfil de Usuario (`/users`)
@@ -396,12 +395,12 @@ El sistema utiliza un formato estandarizado basado en **ProblemDetail (RFC-9457)
 
 | Código                      | Descripción                           | Uso                                                                                                                                                            |
 |-----------------------------|---------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `400 Bad Request`           | Error de validación                   | `MethodArgumentNotValidException`, `InvalidReviewDateException`, `InvalidTimeZoneException`, `MissingRequestCookieException`                                   |
+| `400 Bad Request`           | Error de validación                   | `MethodArgumentNotValidException`, `InvalidReviewDateException`, `InvalidTimeZoneException`, `MissingRequestCookieException`, `HttpMessageNotReadableException` (JSON malformado o body ausente) |
 | `401 Unauthorized`          | Autenticación fallida                 | `BadCredentialsException`, `InvalidRefreshTokenException` (inválido/expirado/reusado), ausencia o invalidez de Bearer token (AuthenticationEntryPoint)        |
 | `403 Forbidden`             | Acceso denegado                       | `AccessDeniedException` (usuario autenticado sin el rol requerido; AccessDeniedHandler / GlobalExceptionHandler)                                               |
 | `404 Not Found`             | Recurso no encontrado                 | `ResourceNotFoundException`                                                                                                                                    |
 | `409 Conflict`              | Conflictos de concurrencia o unicidad | `ObjectOptimisticLockingFailureException`, `DuplicatedUserEmailException`, `DuplicatedUsernameException`, `DuplicatedDeckException`, `DuplicatedCardException` |
-| `429 Too Many Requests`     | Límite de peticiones excedido         | `TooManyRequestsException` (incluye header `Retry-After`)                                                                                                      |
+| `429 Too Many Requests`     | Límite de peticiones excedido         | `RateLimitingFilter` escribe directamente `ProblemDetail` + header `Retry-After` (sin pasar por el `DispatcherServlet`)                                        |
 | `500 Internal Server Error` | Error inesperado                      | Fallback genérico                                                                                                                                              |
 
 #### Ejemplo: 409 Conflict (Optimistic Locking)
@@ -533,9 +532,8 @@ La zona horaria del usuario se actualiza mediante dos flujos que convergen en el
 - **Flujo A (vía `AuthService`):** `POST /auth/login` — El controller recibe el header `Time-Zone`
   y lo pasa al service, que publica `UserTimeZoneUpdateEvent` post-autenticación.
 - **Flujo B (vía `TimeZoneInterceptor`):** Endpoints autenticados con JWT (`/reviews/**`) — El
-  `TimeZoneInterceptor` verifica el header y publica el evento. `/auth/refresh-token` está registrado en
-  `WebConfig`, pero el refresh viaja por cookie sin JWT y por tanto no tiene `SecurityContext`; la zona se
-  actualiza en login o en `/reviews/**`.
+  `TimeZoneInterceptor` verifica el header y publica el evento. La zona horaria no se actualiza en
+  `/auth/refresh-token`; el front avisa al usuario de que debe cerrar y volver a iniciar sesión.
 
 En ambos casos, el evento es procesado por `UserSettingsEventListener` (asíncrono vía
 `systemEventsExecutor`), que persiste el cambio en `users.zone_info` solo si la zona es válida y
@@ -750,10 +748,12 @@ Todos usan:
 
 - `SessionCreationPolicy.STATELESS` y access token JWT de vida corta (15 min), enviado como Bearer token en
   `Authorization`. El claim `tokenType=ACCESS` es obligatorio: cualquier token ausente, expirado, malformado o
-  con otro `tokenType` (reset, unsubscribe) se ignora y la petición continúa como anónima.
+  con otro `tokenType` (reset, unsubscribe) se ignora y la petición continúa como anónima. La clave de firma
+  (`JWT_SECRET_KEY`) se valida en el arranque: Base64 válido y ≥32 bytes (fail-fast), cacheada como `SecretKey`.
 - Implementación de Roles (`ROLE_USER`, `ROLE_ADMIN`) para proteger los endpoints. Sin autenticación, los
   endpoints protegidos responden `401` (`AuthenticationEntryPoint`); un usuario autenticado sin rol responde `403`
-  (`AccessDeniedHandler`), ambos con `ProblemDetail`.
+  (`AccessDeniedHandler`), ambos con `ProblemDetail`. En login, usuario inexistente y contraseña incorrecta
+  devuelven el mismo `401` genérico (`Invalid Credentials`).
 - **Refresh tokens opacos y rotativos** (ver ADR-0005): 32 bytes aleatorios Base64URL; solo se persiste su
   SHA-256 en `refresh_tokens`. Cada login crea una familia (`family_id`) nueva (múltiples dispositivos
   permitidos). Cada refresh marca la fila presentada como revocada e inserta una nueva en la misma familia con
@@ -786,7 +786,10 @@ Implementado con **Bucket4j** + **Caffeine** mediante `RateLimitingFilter` + `Ra
   (`forgot-password`: 3 tokens × 600s = 30 min; default 1h). Un bucket evictado por inactividad es equivalente a un
   bucket fresco ya rellenado, por lo que la evicción nunca otorga capacidad extra.
 - **Refill:** Greedy (los tokens se regeneran inmediatamente al ritmo configurado).
-- **Excedido:** Responde con `429 Too Many Requests` + header `Retry-After`.
+- **Excedido:** `RateLimitingFilter` escribe directamente `429 Too Many Requests` con `ProblemDetail`
+  (`application/problem+json`) y header `Retry-After` (segundos del `refillPeriod` del endpoint). No lanza
+  `TooManyRequestsException`: el filtro corre fuera del `DispatcherServlet` y el `@RestControllerAdvice` no
+  capturaría la excepción.
 - **IP del cliente:** Derivada por Tomcat (`RemoteIpValve`, habilitado con `server.forward-headers-strategy: native`):
   recorre `X-Forwarded-For` de derecha a izquierda confiando solo en hops que matcheen
   `server.tomcat.remoteip.internal-proxies` (default: rangos privados). El filtro consume `request.getRemoteAddr()`.
@@ -834,7 +837,8 @@ Las API keys de proveedores AI (OpenAI, Anthropic, etc.) se cifran en reposo usa
 
 - **Manejo Global de Errores:** Implementación de un `@ControllerAdvice` + `ProblemDetail` (RFC-9457) para capturar
   excepciones y devolver códigos de estado HTTP estandarizados, evitando que el sistema exponga trazas de error internas
-  al cliente.
+  al cliente. JSON malformado o body ausente se maneja explícitamente como `400 Bad Request`
+  (`HttpMessageNotReadableException` → `title: Bad Request`, `detail: Failed to read request`).
 - **Validación de Salud (Health Checks):** Uso de Spring Boot Actuator para exponer un endpoint `/health` que permita
   monitorear si la aplicación y la base de datos están operativas.
 - **Conflictos de Concurrencia:** El `GlobalExceptionHandler` captura específicamente
@@ -1148,6 +1152,17 @@ V1 --> U1
 | 5 | `SecurityConfig` | `AuthenticationEntryPoint` 401 y `AccessDeniedHandler` 403 con `ProblemDetail`. |
 | 6 | ADR-0005 | Documenta modelo de sesiones, alternativas descartadas y trade-off de reuso estricto. |
 
+### 11.14 Hardening de Auth (Altos Pendientes)
+
+| # | Cambio | Descripción |
+|---|--------|-------------|
+| 1 | Enumeración en login | `CustomUserDetailService` lanza `UsernameNotFoundException`; usuario inexistente y contraseña incorrecta devuelven el mismo `401` genérico (`Invalid Credentials`), y la rama genérica de `AuthenticationException` no filtra mensajes internos. |
+| 2 | Rate limiting 429 real | `RateLimitingFilter` escribe directamente `429` con `ProblemDetail` (`application/problem+json`) y `Retry-After` vía `ProblemDetailWriter`; se añade fallback de path (`getServletPath()` → `getRequestURI()`) para tests. |
+| 3 | Signup pending seguro | Si existe un pending con email+username+password idénticos se rota el token y se reenvía el email; conflictos devuelven 202 genérico sin modificar ni enviar. Se eliminó el borrado previo por email/username. |
+| 4 | Forgot-password 202 incondicional | El fallo de envío se loguea y se devuelve el mismo 202 genérico (persiste timing side-channel residual). |
+| 5 | JWT fail-fast | `JWT_SECRET_KEY` se valida al arrancar (Base64 válido y ≥32 bytes) y se cachea como `SecretKey`. |
+| 6 | Timezone refresh | `/auth/refresh-token` deja de estar registrado en `TimeZoneInterceptor`; la zona se actualiza en login y `/reviews/**`, y el front avisa al usuario. |
+
 ---
 
 ## 12. Glosario
@@ -1175,6 +1190,8 @@ toleradas. Se actualiza cuando se descubren nuevos edge cases o cuando cambia la
 | EC-004 | `MailerooClient`        | Webhook `failed` resetea `lastNotificationSent` a `null`; el scheduler re-envía al usuario en la próxima ejecución horaria                                                      | Al recibir un evento `failed` en `POST /webhook/maileroo`, se revierte el timestamp de notificación para que el scheduler no asuma que el email fue enviado exitosamente.         | El usuario puede recibir un email duplicado si el primer envío falló después de haber sido marcado como enviado. | **Sí** — Comportamiento intencional. Es preferible un email duplicado a uno perdido.                                                                                                 | Webhook controller resetea `lastNotificationSent = null`. El scheduler re-evaluate en la próxima ejecución (`NOTIFY_CRON`).                                                                                     |
 | EC-005 | `AuthService`           | Rate limiting en endpoints de auth (login, register, refresh-token, logout). Límites configurables en `application.yaml` bajo `rate-limiter`                                    | Protección contra brute force y abuso de tokens. Bucket4j en cache Caffeine acotado (`maximumSize` + `expireAfterAccess`).                                                        | Requests que exceden el límite reciben HTTP 429 Too Many Requests.                                               | **Sí** — Protección contra ataques. Los límites son configurables por perfil.                                                                                                        | `RateLimitingFilter` se ejecuta antes de `JwtAuthenticationFilter` en la cadena de seguridad. Configurable por endpoint. IP del cliente resuelta por `RemoteIpValve` (sin confianza en el primer valor de XFF). |
 | EC-006 | `KeyReEncryptionRunner` | Si `API_KEY_ENCRYPTION_SECRET_V2` está presente pero la verificación post-re-encrypt falla, la app **no arranca**                                                               | La verificación descifra cada key migrada con V2 y compara con el valor original. Si alguna falla, se aborta para prevenir datos corruptos en producción.                         | La aplicación falla al iniciar con un error explícito en logs.                                                   | **No tolerado** — Aborto intencional. Preferir no arrancar que servir con datos cifrados ilegibles.                                                                                  | `KeyReEncryptionRunner` verifica cada key migrada. Si falla, lanza excepción y Spring Boot no completa el arranque.                                                                                             |
-| EC-007 | `TimeZoneInterceptor`   | Header `Time-Zone` inválido (no IANA) se ignora silenciosamente; la zona del usuario no se actualiza                                                                            | `TimeZoneInterceptor` valida el header contra `ZoneId.of()`. Si lanza `DateTimeException`, se descarta el header y se usa la zona existente del usuario.                          | La request procede con la zona horaria previamente configurada. No hay error visible.                            | **Sí** — Fallback a zona existente. No rompe la request. Evita 400s por headers malformados.                                                                                         | `TimeZoneInterceptor` valida y descarta silenciosamente. Aplica en `/reviews/**`; `/auth/login` lo gestiona `AuthService`. `/auth/refresh-token` no publica evento al no llevar JWT. |
+| EC-007 | `TimeZoneInterceptor`   | Header `Time-Zone` inválido (no IANA) se ignora silenciosamente; la zona del usuario no se actualiza                                                                            | `TimeZoneInterceptor` valida el header contra `ZoneId.of()`. Si lanza `DateTimeException`, se descarta el header y se usa la zona existente del usuario.                          | La request procede con la zona horaria previamente configurada. No hay error visible.                            | **Sí** — Fallback a zona existente. No rompe la request. Evita 400s por headers malformados.                                                                                         | `TimeZoneInterceptor` valida y descarta silenciosamente. Aplica en `/reviews/**`; `/auth/login` lo gestiona `AuthService`. `/auth/refresh-token` ya no está registrado en el interceptor (la zona se actualiza al re-login; el front lo avisa). |
 | EC-008 | SM-2                    | Quality < 3 (fail) resetea `repetitionCount` a 0 pero `EF` se actualiza normalmente                                                                                             | Diseño del algoritmo SM-2 original (Wozniak, 1987). Un fallo reinicia el conteo de repeticiones pero ajusta el factor de dificultad.                                              | La tarjeta vuelve a intervalos cortos (1 día) pero con un EF que refleja la dificultad percibida.                | **Sí** — Comportamiento estándar del algoritmo SM-2. No es un bug.                                                                                                                   | Fórmula SM-2: `EF' = EF + (0.1 - (5-q)*(0.08 + (5-q)*0.02))`, clamped a mínimo 1.3. Fail path: `intervalDays = 1`, `repetitionCount = 0`.                                                                       |
 | EC-009 | `RateLimitingFilter`    | Si `internal-proxies` no matchea la IP del proxy de Render, `getRemoteAddr()` retorna la IP del LB para todos los usuarios                                                      | El `RemoteIpValve` solo procesa XFF cuando el peer TCP es un proxy confiable según el regex (`server.tomcat.remoteip.internal-proxies`).                                          | Todos los clientes comparten un único bucket por endpoint (límite semi-global en `/auth/**`).                    | **No** — Fallo de disponibilidad; debe detectarse en el checklist post-deploy.                                                                                                       | Checklist post-deploy: si todos los usuarios colapsan en el mismo límite, obtener el rango del LB (access log de Tomcat) y ajustar `server.tomcat.remoteip.internal-proxies`.                                   |
+| EC-010 | `AuthService.forgotPassword` | Cuenta existente puede tardar más en responder que una inexistente (timing side-channel) | El envío del email es síncrono con reintentos (`mailRetryTemplate`) para cuentas existentes; una cuenta inexistente devuelve 202 de inmediato. | Un atacante podría inferir que un email está registrado por la latencia. | **Sí** — Trade-off aceptado al mantener el envío síncrono; la respuesta y el status son idénticos (202 genérico). | Envío async (`@Async("mailExecutor")`) o latencia artificial son posibles mitigaciones futuras. |
+| EC-011 | `AuthService.signup` | Signup con un pending ajeno no lo sobrescribe ni revela su existencia | Si hay pending activo para el email o username pero los datos no coinciden (email+username+password), se devuelve 202 genérico sin modificar nada. | El usuario legítimo puede necesitar una nueva cuenta con otro username hasta que el pending expire (24h). | **Sí** — Previene pre-hijacking y enumeration. El reenvío legítimo requiere coincidencia exacta de datos. | `deleteExpiredBefore` limpia pendientes expirados en el siguiente signup. |

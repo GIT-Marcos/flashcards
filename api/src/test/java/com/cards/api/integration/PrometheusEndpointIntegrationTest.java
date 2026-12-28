@@ -23,7 +23,7 @@ import java.util.Map;
     properties = {
         "spring.profiles.active=dev",
         "management.endpoints.web.exposure.include=health,info,prometheus,metrics,env,threaddump,loggers",
-        "application.security.jwt.secret-key=prometheusTestSecretKeyThatIsLongEnoughForHS256!!",
+        "application.security.jwt.secret-key=MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=",
         "application.security.jwt.expiration=900000",
         "application.security.jwt.refresh-token.expiration=604800000",
         "application.notifications.send-at-hour=9",

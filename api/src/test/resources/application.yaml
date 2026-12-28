@@ -19,7 +19,7 @@ spring:
 application:
   security:
     jwt:
-      secret-key: test-jwt-secret-key-for-unit-tests-only-not-for-production
+      secret-key: MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=
     pwd-fingerprint-secret: MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=
   notifications:
     from-address: test@flashcards.com
@@ -40,13 +40,15 @@ maileroo:
 
 rate-limiter:
   auth:
-    login: { capacity: 5, refill-tokens: 1, refill-period: 10s }
-    signup: { capacity: 5, refill-tokens: 1, refill-period: 10s }
-    confirm: { capacity: 100, refill-tokens: 10, refill-period: 10s }
-    refresh-token: { capacity: 10, refill-tokens: 2, refill-period: 10s }
-    logout: { capacity: 20, refill-tokens: 5, refill-period: 10s }
-    forgot-password: { capacity: 3, refill-tokens: 1, refill-period: 600s }
-    reset-password: { capacity: 5, refill-tokens: 1, refill-period: 60s }
+    # Capacidad alta en tests: evita 429 cruzados entre tests del mismo slice.
+    # El límite real de 429 se valida en RateLimitingFilterIntegrationTest (capacity=1).
+    login: { capacity: 100, refill-tokens: 100, refill-period: 10s }
+    signup: { capacity: 100, refill-tokens: 100, refill-period: 10s }
+    confirm: { capacity: 100, refill-tokens: 100, refill-period: 10s }
+    refresh-token: { capacity: 100, refill-tokens: 100, refill-period: 10s }
+    logout: { capacity: 100, refill-tokens: 100, refill-period: 10s }
+    forgot-password: { capacity: 100, refill-tokens: 100, refill-period: 10s }
+    reset-password: { capacity: 100, refill-tokens: 100, refill-period: 10s }
 
 app:
   async:

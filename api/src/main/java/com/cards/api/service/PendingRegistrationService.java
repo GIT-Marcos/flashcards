@@ -41,8 +41,6 @@ public class PendingRegistrationService {
         Instant now = clock.instant();
 
         repository.deleteExpiredBefore(now);
-        repository.deleteByEmailIgnoreCase(email);
-        repository.deleteByUsernameIgnoreCase(username);
 
         byte[] tokenBytes = new byte[32];
         secureRandom.nextBytes(tokenBytes);
@@ -61,6 +59,28 @@ public class PendingRegistrationService {
                 .expiresAt(expiresAt)
                 .build();
 
+        repository.save(pending);
+        return rawToken;
+    }
+
+    public Optional<PendingRegistration> findActiveByEmailIgnoreCase(String email) {
+        return repository.findByEmailIgnoreCase(email)
+                .filter(pending -> pending.getExpiresAt().isAfter(clock.instant()));
+    }
+
+    public Optional<PendingRegistration> findActiveByUsernameIgnoreCase(String username) {
+        return repository.findByUsernameIgnoreCase(username)
+                .filter(pending -> pending.getExpiresAt().isAfter(clock.instant()));
+    }
+
+    public String rotateVerificationToken(PendingRegistration pending) {
+        byte[] tokenBytes = new byte[32];
+        secureRandom.nextBytes(tokenBytes);
+        String rawToken = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes);
+
+        Instant now = clock.instant();
+        pending.setTokenHash(sha256Hex(rawToken));
+        pending.setExpiresAt(now.plusMillis(properties.getSecurity().getVerificationTokenExpiration()));
         repository.save(pending);
         return rawToken;
     }
