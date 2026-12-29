@@ -15,8 +15,6 @@ import com.cards.api.repo.DeckRepository;
 import com.cards.api.specification.CardSpecifications;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Window;
 import org.springframework.data.jpa.domain.Specification;
@@ -33,8 +31,6 @@ import java.util.stream.Collectors;
 
 @Service
 public class CardService {
-
-    private static final Logger log = LoggerFactory.getLogger(CardService.class);
 
     /** Upper bound of a single bulk creation call (the agent flow). */
     public static final int MAX_BULK_CARDS = 50;
@@ -73,15 +69,16 @@ public class CardService {
      * Creates 1 to {@value #MAX_BULK_CARDS} cards in one call — the agent-friendly bulk flow
      * (MCP, ADR-0006), mirroring the retired AI generator behavior: cards that fail the same
      * bean validation the REST API applies (front ≤255, back ≤5000) or duplicate an existing
-     * front (case-insensitive, enforced by the DB unique index too) are skipped instead of
-     * failing the whole call, and both counts are reported. The deck must belong to the user;
-     * otherwise the generic "Deck not found" is thrown, so a foreign deck is indistinguishable
-     * from a missing one.
+     * front (case-insensitive) are skipped instead of failing the whole call, and both counts
+     * are reported. The deck must belong to the user; otherwise the generic "Deck not found"
+     * is thrown, so a foreign deck is indistinguishable from a missing one.
      * <p>
-     * Duplicate detection is in-memory over one preload of the deck's fronts, which makes both
-     * pre-existing and in-batch duplicates deterministic regardless of Hibernate flush timing;
-     * the DB unique index stays as the backstop for concurrent inserts (caught per item and
-     * skipped, since a racing card is exactly a duplicate).
+     * The duplicate contract is the in-memory pre-check: one preload of the deck's fronts plus
+     * the batch seen so far, which makes both pre-existing and in-batch duplicates deterministic
+     * regardless of Hibernate flush timing. A concurrent insert that slips past that pre-check
+     * hits the DB unique index on (deck_id, LOWER(front)); on PostgreSQL that error aborts the
+     * whole transaction, so per-item skip is impossible — the call fails atomically (no partial
+     * batch is kept) with a retry-oriented message, and the DB index stays as the last guard.
      */
     @Transactional
     public CardBulkCreateResponse createBulk(Long deckId, Long authUserId, List<CreateCardRequest> requests) {
@@ -100,23 +97,22 @@ public class CardService {
         List<CardResponse> created = new ArrayList<>();
         int skippedCount = 0;
 
-        for (CreateCardRequest request : requests) {
-            if (!validator.validate(request).isEmpty()) {
-                skippedCount++;
-                continue;
-            }
-            if (!takenFronts.add(request.front().toLowerCase(Locale.ROOT))) {
-                skippedCount++;
-                continue;
-            }
-            try {
+        try {
+            for (CreateCardRequest request : requests) {
+                if (!validator.validate(request).isEmpty()) {
+                    skippedCount++;
+                    continue;
+                }
+                if (!takenFronts.add(request.front().toLowerCase(Locale.ROOT))) {
+                    skippedCount++;
+                    continue;
+                }
                 created.add(persist(managedDeck, request));
-            } catch (DataIntegrityViolationException ex) {
-                takenFronts.remove(request.front().toLowerCase(Locale.ROOT));
-                skippedCount++;
-                log.debug("Bulk create skipped a card rejected by the unique index for deck {}: front={}",
-                    deckId, request.front());
             }
+        } catch (DataIntegrityViolationException ex) {
+            throw new IllegalStateException(
+                "A concurrent change made one of these fronts a duplicate; retry the call. "
+                    + "No cards from this batch were kept.", ex);
         }
 
         return new CardBulkCreateResponse(created, created.size(), skippedCount);

@@ -100,14 +100,7 @@ public class CardMcpTools {
         Window<CardResponse> window = cardService.getByDeck(deckId, userId,
                 CursorPaginationRequest.forCards(lastId, cursor, pageSize, null));
 
-        List<CardResponse> cards = window.stream().toList();
-        CardResponse last = cards.isEmpty() ? null : cards.get(cards.size() - 1);
-        CardPage page = new CardPage(
-                cards,
-                new McpToolSupport.Pagination(support.hasNext(window, last), last == null ? null : last.id(),
-                        last == null ? null : last.nextReviewDate()));
-
-        return support.serialize(page);
+        return support.serialize(support.page("cards", window, CardResponse::id, CardResponse::nextReviewDate));
     }
 
     /**
@@ -141,7 +134,7 @@ public class CardMcpTools {
 
         Long userId = support.requireUserId();
         cardService.delete(cardId, userId);
-        return support.serialize(new DeletedCard(cardId));
+        return support.serialize(new McpToolSupport.Deleted(cardId));
     }
 
     /**
@@ -157,14 +150,5 @@ public class CardMcpTools {
             @Schema(description = "Back side text (answer), at most 5000 characters")
             String back
     ) {
-    }
-
-    record DeletedCard(boolean deleted, Long cardId) {
-        DeletedCard(Long cardId) {
-            this(true, cardId);
-        }
-    }
-
-    record CardPage(List<CardResponse> cards, McpToolSupport.Pagination pagination) {
     }
 }

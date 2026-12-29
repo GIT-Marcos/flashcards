@@ -334,28 +334,27 @@ class CardServiceTest {
         }
 
         @Test
-        @DisplayName("should skip a card when the database rejects the insert and keep creating the rest")
-        void shouldSkipDataIntegrityViolationAndContinue() {
+        @DisplayName("should fail the whole call atomically when the DB rejects a card mid-bulk")
+        void shouldFailAtomicallyOnMidBulkDataIntegrityViolation() {
             List<CreateCardRequest> cards = List.of(
                 new CreateCardRequest("primera", "one"),
                 new CreateCardRequest("segunda", "two"));
             Deck deck = createOwnedDeck();
-            Card savedSecond = createCard(12L, "segunda", "two");
 
             when(deckRepo.findByIdAndUserId(DECK_ID, USER_ID)).thenReturn(Optional.of(deck));
             when(cardRepo.findFrontsByDeckId(DECK_ID)).thenReturn(List.of());
             when(cardMapper.toEntity(any(Deck.class), any(CreateCardRequest.class), any()))
-                .thenReturn(createCard(null, "primera", "one"), createCard(null, "segunda", "two"));
+                .thenReturn(createCard(null, "primera", "one"));
             when(cardRepo.save(any(Card.class)))
-                .thenThrow(new DataIntegrityViolationException("unique"))
-                .thenReturn(savedSecond);
-            when(cardMapper.toResponse(savedSecond)).thenReturn(createCardResponse(12L, "segunda", "two", now()));
+                .thenThrow(new DataIntegrityViolationException("unique"));
 
-            CardBulkCreateResponse response = cardService.createBulk(DECK_ID, USER_ID, cards);
+            // On PostgreSQL a unique violation aborts the whole transaction: per-item skip is
+            // impossible, so the call must fail atomically with a clear retry-oriented message.
+            assertThatThrownBy(() -> cardService.createBulk(DECK_ID, USER_ID, cards))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("retry");
 
-            assertThat(response.createdCount()).isEqualTo(1);
-            assertThat(response.skippedCount()).isEqualTo(1);
-            assertThat(response.created().getFirst().front()).isEqualTo("segunda");
+            verify(cardRepo, times(1)).save(any(Card.class));
         }
     }
 

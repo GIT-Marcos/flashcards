@@ -270,17 +270,17 @@ que describen el alcance (solo gestión de Decks/Cards).
 | `list_decks(pageSize, lastId, cursorValue)` | `pageSize` ≤ 100, keyset sobre `createdAt` | Devuelve `{decks[], pagination{hasNext, lastId, cursorValue}}`; solo decks del dueño |
 | `create_deck(name)`                         | nombre ≤ 100 (misma validación que REST) | Devuelve el deck creado (incl. `id`); duplicado → error-content "already exists" |
 | `update_deck(deckId, name)`                 | nombre ≤ 100 (misma validación que REST) | Renombra solo decks del dueño; ajeno o inexistente → "Deck not found" genérico |
-| `delete_deck(deckId)`                       | —                                       | Borra el deck y sus cards en cascada (acción referencial de DB); ajeno o inexistente → "Deck not found" genérico; devuelve `{deleted, deckId}` |
+| `delete_deck(deckId)`                       | —                                       | Borra el deck y sus cards en cascada (acción referencial de DB); ajeno o inexistente → "Deck not found" genérico; devuelve `{deleted, id}` |
 
 **Tools de Cards** (`CardMcpTools`, sobre `CardService`; ownership estricto y validaciones iguales a REST):
 
 | Tool                                        | Parámetros                              | Notas                                                                          |
 |---------------------------------------------|-----------------------------------------|--------------------------------------------------------------------------------|
-| `create_cards(deckId, cards)`               | `cards` = 1-50 ítems `{front, back}`    | Bulk agent-friendly: inválidas (front >255, back >5000, blank) y fronts duplicados (en deck o en lote) se **saltan**; devuelve `{created[], createdCount, skippedCount}`; 0 o >50 → error claro "between 1 and 50"; ajeno o inexistente → "Deck not found" genérico. El record de entrada `CardInput` no lleva constraints en el schema a propósito: el validador de schema del SDK MCP rechazaría la llamada entera antes de que la tool pudiera saltar cards |
+| `create_cards(deckId, cards)`               | `cards` = 1-50 ítems `{front, back}`    | Bulk agent-friendly: inválidas (front >255, back >5000, blank) y fronts duplicados (en deck o en lote) se **saltan**; devuelve `{created[], createdCount, skippedCount}`; 0 o >50 → error claro "between 1 and 50"; ajeno o inexistente → "Deck not found" genérico. Carrera concurrente (front insertado entre el pre-check y el INSERT — el índice unique la detecta, Postgres aborta la transacción) → fallo atómico con mensaje de reintento, sin estado parcial. El record de entrada `CardInput` no lleva constraints en el schema a propósito: el validador de schema del SDK MCP rechazaría la llamada entera antes de que la tool pudiera saltar cards |
 | `get_card(cardId)`                          | —                                       | Devuelve la card con `nextReviewDate`; ajena o inexistente → "Card not found" genérico |
 | `list_cards(deckId, pageSize, lastId, cursorValue)` | keyset espejo REST (`nextReviewDate` ASC, tiebreaker `id`) | Solo cards de decks del dueño; ajeno → "Deck not found" genérico; devuelve `{cards[], pagination{hasNext, lastId, cursorValue}}` |
 | `update_card(cardId, front?, back?)`        | ambos opcionales; front ≤255, back ≤5000 | Patch parcial (ambos null → sin cambios); duplicado → error-content; ajena o inexistente → "Card not found" genérico |
-| `delete_card(cardId)`                       | —                                       | Borra la card (el historial de reviews se preserva, FK SET NULL) y recalcula `hasPendingCards`; ajena o inexistente → "Card not found" genérico; devuelve `{deleted, cardId}` |
+| `delete_card(cardId)`                       | —                                       | Borra la card (el historial de reviews se preserva, FK SET NULL) y recalcula `hasPendingCards`; ajena o inexistente → "Card not found" genérico; devuelve `{deleted, id}` |
 
 - **Test seam:** `McpServerIntegrationTest` — cliente MCP SDK real (`HttpClientStreamableHttpTransport`) contra
   `/mcp` sobre la app completa con Testcontainers: handshake, `tools/list`, tool call OK (aislamiento entre

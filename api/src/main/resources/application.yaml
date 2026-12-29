@@ -23,9 +23,9 @@ spring:
         type: SYNC
         instructions: >-
           Flashcards study system MCP server. It only manages the connected user's Decks and
-          Cards (create — for cards, in bulk batches of 1 to 50 in one call —; list, update,
-          delete, with keyset pagination mirroring the REST API).
-          Reviews, stats, sessions and account management are out of scope by design.
+          Cards: create (cards in bulk batches of 1 to 50 in one call), list, update and delete,
+          with keyset pagination mirroring the REST API. Reviews, stats, sessions and account
+          management are out of scope by design.
         capabilities:
           tool: true
           resource: false
