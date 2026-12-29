@@ -40,8 +40,22 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.DefaultTransactionDefinition;
+
+import static org.awaitility.Awaitility.await;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -635,7 +649,7 @@ class McpServerIntegrationTest {
                             card("   ", "blank front"),
                             card("x".repeat(256), "front too long"),
                             card("already there", "duplicate of existing front"),
-                            card("x".repeat(5001), "back too long")))));
+                            card("front ok", "x".repeat(5001))))));
 
             assertThat(payload.get("createdCount").asInt()).isEqualTo(1);
             assertThat(payload.get("skippedCount").asInt()).isEqualTo(4);
@@ -685,6 +699,107 @@ class McpServerIntegrationTest {
             assertThat(textContentOf(foreign)).contains("Deck not found");
             assertThat(textContentOf(missing)).isEqualTo(textContentOf(foreign));
             assertThat(cardRepository.findAllByDeckId(malloryDeck.getId())).isEmpty();
+        }
+    }
+
+    // ======================== CREATE CARDS RACE (real DB unique index) ========================
+
+    @Nested
+    @DisplayName("create_cards vs a concurrent duplicate front (the real unique index)")
+    class CreateCardsRace {
+
+        private static final String RACED_FRONT = "raced front";
+
+        @Autowired
+        private JdbcTemplate jdbcTemplate;
+
+        @Autowired
+        private PlatformTransactionManager txManager;
+
+        /**
+         * The in-memory pre-check (one preload of the deck's fronts) can never see a card whose
+         * INSERT is still uncommitted in another transaction, so this exercises the only line of
+         * defense left: the real DB unique index on (deck_id, LOWER(front)). A held uncommitted
+         * INSERT on a separate connection is a deterministic barrier: the bulk call's INSERT of the
+         * same front blocks on it until the holder commits, and only then does the index fire.
+         * The promised behavior is an atomic failure with a clear retry-oriented message — no
+         * partial batch, no pretend skip.
+         */
+        @Test
+        @DisplayName("a concurrent duplicate fails the whole call atomically with a clear retry message")
+        void concurrentDuplicateFailsAtomicallyWithClearRetryMessage() throws Exception {
+            Agent agent = newAgent("race");
+            Deck deck = newDeck(agent, "Race Deck");
+
+            ExecutorService holderExecutor = Executors.newSingleThreadExecutor();
+            CountDownLatch insertExecuted = new CountDownLatch(1);
+            CountDownLatch releaseHolder = new CountDownLatch(1);
+            AtomicReference<Throwable> holderError = new AtomicReference<>();
+
+            try {
+                Future<Boolean> holder = holderExecutor.submit(() -> {
+                    TransactionStatus status = txManager.getTransaction(new DefaultTransactionDefinition());
+                    try {
+                        Deck managed = deckRepository.findById(deck.getId()).orElseThrow();
+                        cardRepository.save(CardMother.createNew(managed, RACED_FRONT, "held uncommitted by the test"));
+                    } catch (Throwable t) {
+                        txManager.rollback(status);
+                        holderError.set(t);
+                        insertExecuted.countDown();
+                        return false;
+                    }
+                    insertExecuted.countDown();
+                    if (!releaseHolder.await(15, TimeUnit.SECONDS)) {
+                        txManager.rollback(status);
+                        return false;
+                    }
+                    try {
+                        txManager.commit(status);
+                        return true;
+                    } catch (Throwable t) {
+                        holderError.set(t);
+                        try {
+                            txManager.rollback(status);
+                        } catch (Throwable ignored) {
+                        }
+                        return false;
+                    }
+                });
+
+                assertThat(insertExecuted.await(10, TimeUnit.SECONDS)).isTrue();
+                assertThat(holderError.get()).isNull();
+
+                McpSyncClient client = connect(agent.token());
+                client.initialize();
+                CompletableFuture<McpSchema.CallToolResult> call = CompletableFuture.supplyAsync(() ->
+                        client.callTool(new McpSchema.CallToolRequest("create_cards", Map.of(
+                                "deckId", deck.getId(),
+                                "cards", List.of(
+                                        Map.of("front", "first valid card", "back", "b1"),
+                                        Map.of("front", RACED_FRONT, "back", "b2"))))));
+
+                // The bulk call is now blocked on the index entry held by the uncommitted INSERT.
+                await("the raced insert to block on the unique index lock").atMost(Duration.ofSeconds(10))
+                        .until(() -> jdbcTemplate.queryForObject(
+                                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND state = 'active'",
+                                Integer.class) >= 1);
+
+                releaseHolder.countDown();
+
+                McpSchema.CallToolResult result = call.get(30, TimeUnit.SECONDS);
+                assertThat(result.isError()).isTrue();
+                assertThat(textContentOf(result)).contains("retry");
+
+                assertThat(holder.get(5, TimeUnit.SECONDS)).isTrue();
+                List<String> fronts = cardRepository.findAllByDeckId(deck.getId()).stream()
+                        .map(Card::getFront)
+                        .toList();
+                // Atomic: only the holder's committed card persists; nothing from the batch does.
+                assertThat(fronts).containsExactly(RACED_FRONT);
+            } finally {
+                releaseHolder.countDown();
+                holderExecutor.shutdownNow();
+            }
         }
     }
 
@@ -964,7 +1079,7 @@ class McpServerIntegrationTest {
             JsonNode payload = jsonOf(callToolJson(client, "delete_card", Map.of("cardId", card.getId())));
 
             assertThat(payload.get("deleted").asBoolean()).isTrue();
-            assertThat(payload.get("cardId").asLong()).isEqualTo(card.getId());
+            assertThat(payload.get("id").asLong()).isEqualTo(card.getId());
             assertThat(cardRepository.findAllByDeckId(deck.getId())).isEmpty();
             assertThat(deckRepository.findById(deck.getId()).orElseThrow().getHasPendingCards()).isFalse();
         }

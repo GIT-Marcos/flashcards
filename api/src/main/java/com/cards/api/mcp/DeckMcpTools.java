@@ -11,7 +11,6 @@ import org.springframework.data.domain.Window;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
-import java.util.List;
 
 /**
  * MCP tools exposing the connected user's decks (ADR-0006). Thin adapters over the existing
@@ -55,14 +54,7 @@ public class DeckMcpTools {
         Window<DeckResponse> window = deckService.getDecks(userId,
             CursorPaginationRequest.forDecks(lastId, cursor, pageSize, null));
 
-        List<DeckResponse> decks = window.stream().toList();
-        DeckResponse last = decks.isEmpty() ? null : decks.get(decks.size() - 1);
-        DeckPage page = new DeckPage(
-            decks,
-            new McpToolSupport.Pagination(support.hasNext(window, last), last == null ? null : last.id(),
-                last == null ? null : last.createdAt()));
-
-        return support.serialize(page);
+        return support.serialize(support.page("decks", window, DeckResponse::id, DeckResponse::createdAt));
     }
 
     /**
@@ -111,15 +103,6 @@ public class DeckMcpTools {
 
         Long userId = support.requireUserId();
         deckService.delete(deckId, userId);
-        return support.serialize(new DeletedDeck(deckId));
-    }
-
-    record DeletedDeck(boolean deleted, Long deckId) {
-        DeletedDeck(Long deckId) {
-            this(true, deckId);
-        }
-    }
-
-    record DeckPage(List<DeckResponse> decks, McpToolSupport.Pagination pagination) {
+        return support.serialize(new McpToolSupport.Deleted(deckId));
     }
 }

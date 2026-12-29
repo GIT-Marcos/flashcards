@@ -11,7 +11,10 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * Shared plumbing for the MCP tool adapters: identity resolution from the {@link SecurityContextHolder},
@@ -81,9 +84,23 @@ class McpToolSupport {
     }
 
     /**
+     * Builds the keyset page payload shared by every list tool: the items under the given field
+     * name plus the cursor bookkeeping, anchored on the page's last item.
+     */
+    <T> Map<String, Object> page(String itemsField, Window<T> window,
+                                 Function<T, Long> idOf, Function<T, Instant> cursorOf) {
+        List<T> items = window.stream().toList();
+        T last = items.isEmpty() ? null : items.get(items.size() - 1);
+        return Map.of(itemsField, items, "pagination", new Pagination(
+            hasNextPage(window, last),
+            last == null ? null : idOf.apply(last),
+            last == null ? null : cursorOf.apply(last)));
+    }
+
+    /**
      * True when the window has a next page anchored on a non-empty last item.
      */
-    <T> boolean hasNext(Window<T> window, T last) {
+    <T> boolean hasNextPage(Window<T> window, T last) {
         return window.hasNext() && last != null;
     }
 
@@ -91,5 +108,14 @@ class McpToolSupport {
      * Cursor bookkeeping shared by every list tool; each tool names its own items field in JSON.
      */
     record Pagination(boolean hasNext, Long lastId, Instant cursorValue) {
+    }
+
+    /**
+     * Shape of a successful single-resource delete, shared by delete_deck and delete_card.
+     */
+    record Deleted(boolean deleted, Long id) {
+        Deleted(Long id) {
+            this(true, id);
+        }
     }
 }
