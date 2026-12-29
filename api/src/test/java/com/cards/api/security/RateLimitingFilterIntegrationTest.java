@@ -7,6 +7,7 @@ import com.cards.api.infraestructure.config.Config;
 import com.cards.api.service.AuthService;
 import com.cards.api.service.CustomUserDetailService;
 import com.cards.api.service.JwtService;
+import com.cards.api.repo.AgentTokenRepository;
 import com.cards.api.repo.UserRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -40,6 +41,8 @@ class RateLimitingFilterIntegrationTest {
     private AuthService authService;
     @MockitoBean
     private JwtService jwtService;
+    @MockitoBean
+    private AgentTokenRepository agentTokenRepository;
     @MockitoBean
     private CustomUserDetailService customUserDetailService;
     @MockitoBean

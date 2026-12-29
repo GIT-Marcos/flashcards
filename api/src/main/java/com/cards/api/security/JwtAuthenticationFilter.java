@@ -34,6 +34,15 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         this.customUserDetailService = customUserDetailService;
     }
 
+    /**
+     * Skips MCP traffic ({@code /mcp/**}): those requests authenticate exclusively with Agent
+     * Tokens, handled by {@link AgentTokenAuthenticationFilter}. JWTs must not grant MCP access.
+     */
+    @Override
+    protected boolean shouldNotFilter(@NonNull HttpServletRequest request) {
+        return McpPaths.isMcpPath(request);
+    }
+
     @Override
     protected void doFilterInternal(
         @NonNull HttpServletRequest request,

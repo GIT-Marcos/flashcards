@@ -27,4 +27,10 @@ public interface AgentTokenRepository extends JpaRepository<AgentToken, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT t FROM AgentToken t WHERE t.userId = :userId")
     List<AgentToken> findByUserIdForUpdate(@Param("userId") Long userId);
+
+    /**
+     * Finds an agent token by its SHA-256 hash — the only lookup the MCP Bearer filter needs
+     * (the raw token never reaches the database).
+     */
+    Optional<AgentToken> findByTokenHash(String tokenHash);
 }

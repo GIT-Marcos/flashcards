@@ -11,6 +11,28 @@ spring:
     problemdetails:
       enabled: true
 
+  # MCP SERVER — remote server for the user's own AI agent, authenticated with Agent Tokens
+  # (ADR-0006). STREAMABLE protocol (SSE is deprecated). Tools only: Decks/Cards management;
+  # no resources, prompts or completions in v1. Auth is enforced by the security filter chain.
+  ai:
+    mcp:
+      server:
+        protocol: STREAMABLE
+        name: flashcards-mcp
+        version: 1.0.0
+        type: SYNC
+        instructions: >-
+          Flashcards study system MCP server. It only manages the connected user's Decks and
+          Cards (create, list, update, delete, with keyset pagination mirroring the REST API).
+          Reviews, stats, sessions and account management are out of scope by design.
+        capabilities:
+          tool: true
+          resource: false
+          prompt: false
+          completion: false
+        streamable-http:
+          mcp-endpoint: /mcp
+
   # FLYWAY
   flyway:
     enabled: true

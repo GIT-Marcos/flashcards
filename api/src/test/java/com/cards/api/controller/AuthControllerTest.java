@@ -1,6 +1,7 @@
 package com.cards.api.controller;
 
 import com.cards.api.config.ApplicationConfig;
+import com.cards.api.repo.AgentTokenRepository;
 import com.cards.api.controller.auth.AuthController;
 import com.cards.api.dto.request.ForgotPasswordRequest;
 import com.cards.api.dto.request.LoginRequest;
@@ -50,6 +51,8 @@ class AuthControllerTest {
     private AuthService authService;
     @MockitoBean
     private JwtService jwtService;
+    @MockitoBean
+    private AgentTokenRepository agentTokenRepository;
     @MockitoBean
     private CustomUserDetailService customUserDetailService;
     @MockitoBean

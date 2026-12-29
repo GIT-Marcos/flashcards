@@ -197,6 +197,7 @@ Required for `prod`: `DB_URL`, `DB_USER`, `DB_PASSWORD`, `JWT_SECRET_KEY`, `PWD_
 |--------------------|------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------|
 | `permitAll`        | `/auth/**`, `/unsubscribe/**`, `/webhook/**`, `/v3/api-docs/**`, `/swagger-ui/**`, `/actuator/health`, `/actuator/health/**` | Auth, Unsubscribe, Webhook, Swagger, Health |
 | `hasRole('ADMIN')` | `/actuator/**` (non-health), `/admin/**`                                                                                     | Admin                                       |
+| Agent Token        | `/mcp/**`                                                                                                                    | MCP Server                                  |
 | `authenticated`    | All other requests                                                                                                           | Users, Agent Tokens, Decks, Cards, Reviews, Sessions |
 
 > Refresh token is an opaque (non-JWT) random token stored hashed (SHA-256) in `refresh_tokens`, rotated on every
@@ -206,6 +207,14 @@ Required for `prod`: `DB_URL`, `DB_USER`, `DB_PASSWORD`, `JWT_SECRET_KEY`, `PWD_
 > `JWT_SECRET_KEY` is validated at startup: it must be valid Base64 decoding to >= 32 bytes (fail-fast) and is cached.
 > Unauthenticated protected requests return 401 `ProblemDetail`; authenticated without role returns 403 `ProblemDetail`.
 > Login returns the same generic 401 (`Invalid Credentials`) for unknown users and wrong passwords.
+> `/mcp/**` never accepts JWTs: `JwtAuthenticationFilter` skips that path and `AgentTokenAuthenticationFilter`
+> rejects it with 401 `ProblemDetail` (missing header → `Agent Token Required`; malformed / unknown / revoked →
+> `Invalid Agent Token`) before any tool can run. A valid token leaves the owner's `SecurityUser` in the
+> `SecurityContext` for the MCP tools to resolve the acting user.
+> Container `ASYNC`/`ERROR` re-dispatches of already-authorized requests (the app's async endpoints like the
+> MCP SSE stream re-enter the chain without re-running the auth filters) are permitted via
+> `dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR)`; normal requests to `/error` remain
+> `authenticated`.
 
 ## Auth Controller (`/auth`)
 
@@ -239,6 +248,30 @@ claro se devuelve una sola vez, en la respuesta del POST de creación. Sin scope
 | `POST`   | `/users/me/agent-tokens`           | `CreateAgentTokenRequest` | `AgentTokenCreatedResponse` (201)   | Devuelve `{token (una vez), id, name, createdAt}`; el 6º token activo falla con 409              |
 | `GET`    | `/users/me/agent-tokens`           | —                         | `List<AgentTokenResponse>` (200)    | Solo tokens activos: `{id, name, createdAt, lastUsedAt}` — jamás el valor ni el hash            |
 | `DELETE` | `/users/me/agent-tokens/{tokenId}` | —                         | `Void` (204)                        | Revoca el token (idempotente); id desconocido o de otro usuario → 404 genérico (sin IDOR)       |
+
+## MCP Server (`/mcp`) — Agent Token
+
+Servidor MCP remoto embebido en la API (ADR-0006): cada usuario conecta **su propio agente** y actúa con su
+identidad mediante Agent Tokens. Starter `spring-ai-starter-mcp-server-webmvc` **2.0.4** (línea 2.x construida
+contra Boot 4.1; la 2.1.x arrastra Boot 4.2). Protocolo **STREAMABLE** explícito (SSE está deprecado), endpoint
+`/mcp`, `type: SYNC`, capabilities **solo tools** (resources/prompts/completion desactivados), `instructions`
+que describen el alcance (solo gestión de Decks/Cards).
+
+- **Auth:** filtro `AgentTokenAuthenticationFilter` para `/mcp/**` (`Authorization: Bearer fat_…`, SHA-256 lookup,
+  revocados rechazados); `JwtAuthenticationFilter` no procesa `/mcp/**`. La identidad llega a las tools vía `SecurityContext`.
+- **Tools:** adaptadores finos sobre los servicios existentes (`DeckService`, `CardService`); validaciones y
+  paginación idénticas a REST (keyset `pageSize` ≤ 100, tiebreaker `id`). Errores de negocio como error-content
+  de la tool (`RuntimeException` → `CallToolResult.isError=true`), con semántica "not found" genérica sin IDOR.
+- **Serialización:** las tools serializan con el `JsonMapper` de Jackson 3 del stack MCP (`tools.jackson`),
+  no con el `ObjectMapper` de Boot — el de Boot no soporta `Instant` sin módulo jsr310 en este contexto.
+
+| Tool                                        | Parámetros                              | Notas                                                                          |
+|---------------------------------------------|-----------------------------------------|--------------------------------------------------------------------------------|
+| `list_decks(pageSize, lastId, cursorValue)` | `pageSize` ≤ 100, keyset sobre `createdAt` | Devuelve `{decks[], pagination{hasNext, lastId, cursorValue}}`; solo decks del dueño |
+
+- **Test seam:** `McpServerIntegrationTest` — cliente MCP SDK real (`HttpClientStreamableHttpTransport`) contra
+  `/mcp` sobre la app completa con Testcontainers: handshake, `tools/list`, tool call OK (aislamiento entre
+  usuarios, keyset), rechazos auth KO (raw HTTP con `ProblemDetail` exacto + cliente real sin token válido).
 
 ## Deck Controller (`/decks`) — authenticated
 
@@ -397,6 +430,6 @@ The project uses Spring's `ApplicationEventPublisher` with two async events:
   `Retry-After`); `TooManyRequestsException` has been removed.
 - Concurrent review on the same card produces HTTP 409 Conflict (optimistic locking via `@Version`). The client should
   retry the request.
-- Filter execution order in the security chain: `RateLimitingFilter` → `JwtAuthenticationFilter` → `AuthorizationFilter`
-  (both are registered with `addFilterBefore(UsernamePasswordAuthenticationFilter.class)`; the last registered filter
-  executes first).
+- Filter execution order in the security chain: `AgentTokenAuthenticationFilter` → `JwtAuthenticationFilter` →
+  `RateLimitingFilter` → `AuthorizationFilter` (all registered with `addFilterBefore(UsernamePasswordAuthenticationFilter.class)`;
+  the last registered filter executes first — execution order is the reverse of registration order).

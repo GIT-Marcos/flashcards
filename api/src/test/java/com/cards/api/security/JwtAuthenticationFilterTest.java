@@ -216,4 +216,25 @@ class JwtAuthenticationFilterTest {
             verify(filterChain).doFilter(request, response);
         }
     }
+
+    // ======================== PATH MATCHING ========================
+
+    @Nested
+    @DisplayName("Path matching")
+    class PathMatching {
+
+        @Test
+        @DisplayName("should skip /mcp requests — Agent Token filter owns them")
+        void shouldSkipMcpRequests() {
+            assertThat(filter.shouldNotFilter(new MockHttpServletRequest("POST", "/mcp"))).isTrue();
+            assertThat(filter.shouldNotFilter(new MockHttpServletRequest("GET", "/mcp/"))).isTrue();
+        }
+
+        @Test
+        @DisplayName("should process non-MCP requests")
+        void shouldProcessNonMcpRequests() {
+            assertThat(filter.shouldNotFilter(new MockHttpServletRequest("GET", "/decks"))).isFalse();
+            assertThat(filter.shouldNotFilter(new MockHttpServletRequest("GET", "/mcp-evil"))).isFalse();
+        }
+    }
 }

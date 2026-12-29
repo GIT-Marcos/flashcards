@@ -15,6 +15,7 @@ import com.cards.api.dto.response.AuthResponse;
 import com.cards.api.dto.response.SignupResponse;
 import com.cards.api.dto.response.UserResponse;
 import com.cards.api.infraestructure.config.Config;
+import com.cards.api.repo.AgentTokenRepository;
 import com.cards.api.repo.UserRepository;
 import com.cards.api.service.*;
 import io.jsonwebtoken.JwtException;
@@ -79,6 +80,8 @@ class SecurityBoundaryTest {
     private JwtService jwtService;
     @MockitoBean
     private CustomUserDetailService customUserDetailService;
+    @MockitoBean
+    private AgentTokenRepository agentTokenRepository;
     @MockitoBean
     private UserRepository userRepository;
     @MockitoBean
@@ -401,6 +404,20 @@ class SecurityBoundaryTest {
             assertThat(mvc.delete().uri("/decks/1")
                 .with(user(securityUser("testuser", "USER"))))
                 .hasStatus(HttpStatus.NO_CONTENT);
+        }
+    }
+
+    // ======================== ASYNC ERROR DISPATCH ========================
+
+    @Nested
+    @DisplayName("Container ERROR dispatch (async MCP endpoints)")
+    class ErrorDispatch {
+
+        @Test
+        @DisplayName("a normal unauthenticated request to /error stays protected (only the ERROR dispatch is permitted)")
+        void normalErrorRequestStaysProtected() {
+            assertThat(mvc.get().uri("/error"))
+                .hasStatus(HttpStatus.UNAUTHORIZED);
         }
     }
 }

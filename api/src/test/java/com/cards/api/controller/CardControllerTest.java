@@ -8,6 +8,7 @@ import com.cards.api.dto.request.PatchCardRequest;
 import com.cards.api.dto.response.CardResponse;
 import com.cards.api.exception.ResourceNotFoundException;
 import com.cards.api.infraestructure.config.Config;
+import com.cards.api.repo.AgentTokenRepository;
 import com.cards.api.repo.UserRepository;
 import com.cards.api.security.SecurityConfig;
 import com.cards.api.service.CardService;
@@ -49,6 +50,8 @@ class CardControllerTest {
     private CardService cardService;
     @MockitoBean
     private JwtService jwtService;
+    @MockitoBean
+    private AgentTokenRepository agentTokenRepository;
     @MockitoBean
     private CustomUserDetailService customUserDetailService;
     @MockitoBean

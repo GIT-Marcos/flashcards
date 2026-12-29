@@ -170,6 +170,16 @@
             <version>3.0.3</version>
         </dependency>
 
+        <!-- ========== MCP SERVER (ADR-0006: agent access via MCP) ========== -->
+
+        <!-- Spring AI 2.0.x is the 2.x line built against Spring Boot 4.1 (2.1.x targets 4.2).
+             Brings the MCP Java SDK transitively (io.modelcontextprotocol.sdk:mcp). -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-mcp-server-webmvc</artifactId>
+            <version>2.0.4</version>
+        </dependency>
+
         <!-- ========== TEST ========== -->
 
         <dependency>
