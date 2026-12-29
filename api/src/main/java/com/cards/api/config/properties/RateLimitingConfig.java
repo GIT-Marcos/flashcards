@@ -1,5 +1,6 @@
 package com.cards.api.config.properties;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -8,16 +9,20 @@ import org.springframework.validation.annotation.Validated;
 import java.time.Duration;
 
 /**
- * Token-bucket rate limiting configuration for authentication endpoints.
+ * Token-bucket rate limiting configuration for authentication endpoints and MCP tool calls.
  * <p>
  * Prefix: {@code rate-limiter.*}. Defines per-endpoint capacity, refill rate, and refill period
- * used by {@link com.cards.api.security.RateLimitingFilter}.
+ * used by {@link com.cards.api.security.RateLimitingFilter}, plus the per-user MCP tool-call
+ * limit used by {@link com.cards.api.mcp.McpRateLimiter}.
  */
 @Validated
 @ConfigurationProperties(prefix = "rate-limiter")
 public class RateLimitingConfig {
 
     private Auth auth;
+
+    @Valid
+    private Mcp mcp = new Mcp();
 
     private CacheConfig cache = new CacheConfig();
 
@@ -27,6 +32,14 @@ public class RateLimitingConfig {
 
     public void setAuth(Auth auth) {
         this.auth = auth;
+    }
+
+    public Mcp getMcp() {
+        return mcp;
+    }
+
+    public void setMcp(Mcp mcp) {
+        this.mcp = mcp;
     }
 
     public CacheConfig getCache() {
@@ -133,6 +146,25 @@ public class RateLimitingConfig {
                 return resetPassword;
             }
             return login;
+        }
+    }
+
+    /**
+     * Per-user rate limit for MCP tool calls. Bound to {@code rate-limiter.mcp.*}; the yaml
+     * resolves {@code per-minute} from {@code MCP_RATE_LIMIT_PER_MINUTE} (default 60).
+     */
+    @Validated
+    public static class Mcp {
+
+        @Min(1)
+        private long perMinute = 60;
+
+        public long getPerMinute() {
+            return perMinute;
+        }
+
+        public void setPerMinute(long perMinute) {
+            this.perMinute = perMinute;
         }
     }
 

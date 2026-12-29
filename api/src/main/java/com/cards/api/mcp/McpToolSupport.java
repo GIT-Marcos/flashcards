@@ -1,8 +1,12 @@
 package com.cards.api.mcp;
 
 import com.cards.api.dto.SecurityUser;
+import com.cards.api.security.AgentTokenAuthenticationDetails;
+import com.cards.api.service.AgentTokenService;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Window;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -28,23 +32,57 @@ import java.util.function.Function;
 @Component
 class McpToolSupport {
 
+    private static final Logger log = LoggerFactory.getLogger(McpToolSupport.class);
+
     private final JsonMapper jsonMapper;
     private final Validator validator;
+    private final McpRateLimiter rateLimiter;
+    private final AgentTokenService agentTokenService;
 
-    McpToolSupport(JsonMapper jsonMapper, Validator validator) {
+    McpToolSupport(JsonMapper jsonMapper, Validator validator, McpRateLimiter rateLimiter,
+                   AgentTokenService agentTokenService) {
         this.jsonMapper = jsonMapper;
         this.validator = validator;
+        this.rateLimiter = rateLimiter;
+        this.agentTokenService = agentTokenService;
     }
 
     /**
-     * Resolves the token owner's user id. Unreachable through /mcp: the Agent Token filter always leaves an authenticated user.
+     * Runs one MCP tool call for the authenticated agent: resolves the acting user and token,
+     * enforces that user's tool-call rate limit before the action touches any data, and on
+     * success records the token's {@code lastUsedAt} (throttled, best effort).
      */
-    Long requireUserId() {
+    <T> T executeTool(Function<Long, T> action) {
+        AgentIdentity identity = requireAgentIdentity();
+        rateLimiter.consume(identity.userId());
+        T result = action.apply(identity.userId());
+        touchLastUsed(identity.tokenId());
+        return result;
+    }
+
+    /**
+     * Resolves the acting user and token from the {@link SecurityContextHolder}. Unreachable
+     * through /mcp: the Agent Token filter always leaves an authenticated user plus token details.
+     */
+    private AgentIdentity requireAgentIdentity() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication != null && authentication.getPrincipal() instanceof SecurityUser securityUser) {
-            return securityUser.userId();
+        if (authentication != null
+                && authentication.getPrincipal() instanceof SecurityUser securityUser
+                && authentication.getDetails() instanceof AgentTokenAuthenticationDetails details) {
+            return new AgentIdentity(securityUser.userId(), details.tokenId());
         }
         throw new IllegalStateException("No authenticated agent identity for MCP tool call");
+    }
+
+    private record AgentIdentity(Long userId, Long tokenId) {
+    }
+
+    private void touchLastUsed(Long tokenId) {
+        try {
+            agentTokenService.touchLastUsed(tokenId);
+        } catch (RuntimeException ex) {
+            log.warn("Could not update lastUsedAt for agent token {}: {}", tokenId, ex.getMessage());
+        }
     }
 
     /**

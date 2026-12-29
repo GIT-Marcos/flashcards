@@ -58,11 +58,12 @@ public class CardMcpTools {
             @McpToolParam(description = "Cards to create, between 1 and 50 items, each with front (at most 255 characters) and back (at most 5000 characters)",
                     required = true) List<CardInput> cards) {
 
-        Long userId = support.requireUserId();
-        List<CreateCardRequest> requests = cards == null ? null : cards.stream()
-                .map(input -> new CreateCardRequest(input.front(), input.back()))
-                .toList();
-        return support.serialize(cardService.createBulk(deckId, userId, requests));
+        return support.executeTool(userId -> {
+            List<CreateCardRequest> requests = cards == null ? null : cards.stream()
+                    .map(input -> new CreateCardRequest(input.front(), input.back()))
+                    .toList();
+            return support.serialize(cardService.createBulk(deckId, userId, requests));
+        });
     }
 
     /**
@@ -74,8 +75,7 @@ public class CardMcpTools {
     public String getCard(
             @McpToolParam(description = "ID of the card to fetch", required = true) Long cardId) {
 
-        Long userId = support.requireUserId();
-        return support.serialize(cardService.getById(cardId, userId));
+        return support.executeTool(userId -> support.serialize(cardService.getById(cardId, userId)));
     }
 
     /**
@@ -94,13 +94,14 @@ public class CardMcpTools {
             @McpToolParam(description = "nextReviewDate of the last card from the previous page, ISO-8601 instant", required = false)
             String cursorValue) {
 
-        Long userId = support.requireUserId();
-        Instant cursor = support.parseCursor(cursorValue);
+        return support.executeTool(userId -> {
+            Instant cursor = support.parseCursor(cursorValue);
 
-        Window<CardResponse> window = cardService.getByDeck(deckId, userId,
-                CursorPaginationRequest.forCards(lastId, cursor, pageSize, null));
+            Window<CardResponse> window = cardService.getByDeck(deckId, userId,
+                    CursorPaginationRequest.forCards(lastId, cursor, pageSize, null));
 
-        return support.serialize(support.page("cards", window, CardResponse::id, CardResponse::nextReviewDate));
+            return support.serialize(support.page("cards", window, CardResponse::id, CardResponse::nextReviewDate));
+        });
     }
 
     /**
@@ -116,10 +117,11 @@ public class CardMcpTools {
             @McpToolParam(description = "New front text, at most 255 characters", required = false) String front,
             @McpToolParam(description = "New back text, at most 5000 characters", required = false) String back) {
 
-        Long userId = support.requireUserId();
-        PatchCardRequest request = new PatchCardRequest(front, back);
-        support.validate(request);
-        return support.serialize(cardService.patch(cardId, userId, request));
+        return support.executeTool(userId -> {
+            PatchCardRequest request = new PatchCardRequest(front, back);
+            support.validate(request);
+            return support.serialize(cardService.patch(cardId, userId, request));
+        });
     }
 
     /**
@@ -132,9 +134,10 @@ public class CardMcpTools {
     public String deleteCard(
             @McpToolParam(description = "ID of the card to delete", required = true) Long cardId) {
 
-        Long userId = support.requireUserId();
-        cardService.delete(cardId, userId);
-        return support.serialize(new McpToolSupport.Deleted(cardId));
+        return support.executeTool(userId -> {
+            cardService.delete(cardId, userId);
+            return support.serialize(new McpToolSupport.Deleted(cardId));
+        });
     }
 
     /**

@@ -8,6 +8,7 @@ import com.cards.api.infraestructure.mother.UserMother;
 import com.cards.api.integration.TestcontainersConfig;
 import com.cards.api.repo.AgentTokenRepository;
 import com.cards.api.repo.UserRepository;
+import com.cards.api.service.AgentTokenService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -166,6 +167,36 @@ class AgentTokenDataIntegrationTest {
                     .isEmpty();
             assertThat(agentTokenRepository.findByIdAndUserId(999_999L, user.getId()))
                     .isEmpty();
+        }
+
+        @Test
+        @DisplayName("updateLastUsedAtIfStale writes once and skips within the throttle window")
+        void lastUsedUpdateIsThrottled() {
+            User user = createUser();
+            AgentToken token = agentTokenRepository.saveAndFlush(newToken(user, "used", "hash-used"));
+            Instant t0 = now();
+            Instant threshold = t0.minus(AgentTokenService.LAST_USED_AT_THROTTLE);
+
+            int first = agentTokenRepository.updateLastUsedAtIfStale(token.getId(), t0, threshold);
+            entityManager.flush();
+            entityManager.clear();
+            assertThat(first).isEqualTo(1);
+            assertThat(agentTokenRepository.findById(token.getId()).orElseThrow().getLastUsedAt())
+                    .isEqualTo(t0);
+
+            Instant t1 = t0.plusSeconds(30);
+            int withinWindow = agentTokenRepository.updateLastUsedAtIfStale(
+                    token.getId(), t1, t1.minus(AgentTokenService.LAST_USED_AT_THROTTLE));
+            assertThat(withinWindow).isZero();
+
+            Instant t2 = t0.plusSeconds(61);
+            int afterWindow = agentTokenRepository.updateLastUsedAtIfStale(
+                    token.getId(), t2, t2.minus(AgentTokenService.LAST_USED_AT_THROTTLE));
+            entityManager.flush();
+            entityManager.clear();
+            assertThat(afterWindow).isEqualTo(1);
+            assertThat(agentTokenRepository.findById(token.getId()).orElseThrow().getLastUsedAt())
+                    .isEqualTo(t2);
         }
 
         @Test

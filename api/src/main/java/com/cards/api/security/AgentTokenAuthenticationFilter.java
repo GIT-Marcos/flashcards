@@ -18,7 +18,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -69,24 +68,29 @@ public class AgentTokenAuthenticationFilter extends OncePerRequestFilter {
     ) throws ServletException, IOException {
 
         if (SecurityContextHolder.getContext().getAuthentication() == null) {
-            Optional<SecurityUser> authenticated = authenticate(request, response);
+            Optional<AuthenticatedAgent> authenticated = authenticate(request, response);
             if (authenticated.isEmpty()) {
                 return; // 401 already written
             }
+            SecurityUser user = authenticated.get().user();
             UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
-                authenticated.get(), null, authenticated.get().getAuthorities());
-            authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                user, null, user.getAuthorities());
+            authToken.setDetails(new AgentTokenAuthenticationDetails(authenticated.get().tokenId()));
             SecurityContextHolder.getContext().setAuthentication(authToken);
         }
 
         filterChain.doFilter(request, response);
     }
 
+    private record AuthenticatedAgent(SecurityUser user, Long tokenId) {
+    }
+
     /**
-     * Resolves the {@link SecurityUser} owning the presented Agent Token, writing the clear
-     * 401 ProblemDetail itself when the request carries no usable token.
+     * Resolves the {@link SecurityUser} owning the presented Agent Token (plus the token id so
+     * tool calls can touch its {@code lastUsedAt}), writing the clear 401 ProblemDetail itself
+     * when the request carries no usable token.
      */
-    private Optional<SecurityUser> authenticate(HttpServletRequest request, HttpServletResponse response)
+    private Optional<AuthenticatedAgent> authenticate(HttpServletRequest request, HttpServletResponse response)
             throws IOException {
         String header = request.getHeader("Authorization");
 
@@ -119,7 +123,8 @@ public class AgentTokenAuthenticationFilter extends OncePerRequestFilter {
         }
 
         try {
-            return Optional.of(customUserDetailService.loadByUserId(token.get().getUserId()));
+            SecurityUser user = customUserDetailService.loadByUserId(token.get().getUserId());
+            return Optional.of(new AuthenticatedAgent(user, token.get().getId()));
         } catch (Exception ex) {
             log.debug("Agent token {} cannot resolve its owner: {}", token.get().getId(), ex.getMessage());
             reject(request, response, "Invalid Agent Token",

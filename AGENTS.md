@@ -264,6 +264,11 @@ que describen el alcance (solo gestión de Decks/Cards).
   de la tool (`RuntimeException` → `CallToolResult.isError=true`), con semántica "not found" genérica sin IDOR.
 - **Serialización:** las tools serializan con el `JsonMapper` de Jackson 3 del stack MCP (`tools.jackson`),
   no con el `ObjectMapper` de Boot — el de Boot no soporta `Instant` sin módulo jsr310 en este contexto.
+- **Rate limiting:** bucket4j por usuario sobre las tool calls (`rate-limiter.mcp.per-minute`, env
+  `MCP_RATE_LIMIT_PER_MINUTE`, default 60; compartido entre los Agent Tokens del usuario). Al agotarse el bucket la
+  tool devuelve error-content claro de límite (nunca 500). Handshake y `tools/list` no consumen bucket.
+- **lastUsedAt:** cada tool call con éxito actualiza `last_used_at` del Agent Token de forma throttled (máx. 1
+  escritura/min por token, update condicional atómico en DB), visible vía `GET /users/me/agent-tokens`.
 
 | Tool                                        | Parámetros                              | Notas                                                                          |
 |---------------------------------------------|-----------------------------------------|--------------------------------------------------------------------------------|
@@ -438,9 +443,10 @@ The project uses Spring's `ApplicationEventPublisher` with two async events:
 - Swagger UI only available in dev profile (disabled in prod for security)
 - Malformed JSON or a missing request body returns 400 `ProblemDetail` (`Bad Request` /
   `Failed to read request`) via `GlobalExceptionHandler`.
-- Rate limits apply to auth endpoints (login, register, refresh-token, logout) - configurable in `application.yaml`
-  under `rate-limiter`. `RateLimitingFilter` writes the 429 response directly (`ProblemDetail` +
-  `Retry-After`); `TooManyRequestsException` has been removed.
+- Rate limits apply to auth endpoints (login, register, refresh-token, logout) — configurable in `application.yaml`
+  under `rate-limiter.auth.*` — and to MCP tool calls per user (`MCP_RATE_LIMIT_PER_MINUTE`, default 60, bound under
+  `rate-limiter.mcp.per-minute`). `RateLimitingFilter` writes the 429 response directly (`ProblemDetail` +
+  `Retry-After`); `TooManyRequestsException` has been removed. MCP exhaustion surfaces as tool error-content.
 - Concurrent review on the same card produces HTTP 409 Conflict (optimistic locking via `@Version`). The client should
   retry the request.
 - Filter execution order in the security chain: `AgentTokenAuthenticationFilter` → `JwtAuthenticationFilter` →

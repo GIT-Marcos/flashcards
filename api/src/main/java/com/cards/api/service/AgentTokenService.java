@@ -13,6 +13,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 
@@ -37,6 +39,12 @@ public class AgentTokenService {
     public static final int MAX_ACTIVE_TOKENS_PER_USER = 5;
 
     private static final int TOKEN_BYTES = 32; // 256 bits
+
+    /**
+     * Minimum gap between {@code lastUsedAt} writes for the same token, to avoid write
+     * amplification from busy agents (at most one write per minute per token).
+     */
+    public static final Duration LAST_USED_AT_THROTTLE = Duration.ofMinutes(1);
 
     private final AgentTokenRepository agentTokenRepository;
     private final AgentTokenMapper agentTokenMapper;
@@ -82,6 +90,18 @@ public class AgentTokenService {
             token.setRevokedAt(clock.instant());
             agentTokenRepository.save(token);
         }
+    }
+
+    /**
+     * Records a successful authenticated tool call on the token, throttled to at most one write
+     * per {@link #LAST_USED_AT_THROTTLE} per token (the repository applies the condition
+     * atomically).
+     */
+    @Transactional
+    public void touchLastUsed(Long tokenId) {
+        Instant now = clock.instant();
+        agentTokenRepository.updateLastUsedAtIfStale(
+                tokenId, now, now.minus(LAST_USED_AT_THROTTLE));
     }
 
     private String generateRawToken() {

@@ -236,6 +236,21 @@ class AgentTokenAuthenticationFilterTest {
         }
 
         @Test
+        @DisplayName("should expose the agent token id in the authentication details")
+        void shouldExposeTokenIdInDetails() throws Exception {
+            AgentToken token = new AgentToken(USER_ID, "Claude Code", TOKEN_HASH);
+            org.springframework.test.util.ReflectionTestUtils.setField(token, "id", 42L);
+            when(agentTokenRepository.findByTokenHash(TOKEN_HASH)).thenReturn(Optional.of(token));
+            SecurityUser securityUser = createSecurityUser();
+            when(customUserDetailService.loadByUserId(USER_ID)).thenReturn(securityUser);
+
+            runFilter(requestAt("/mcp", "Bearer " + RAW_TOKEN));
+
+            assertThat(SecurityContextHolder.getContext().getAuthentication().getDetails())
+                .isEqualTo(new AgentTokenAuthenticationDetails(42L));
+        }
+
+        @Test
         @DisplayName("should not override an existing authentication")
         void shouldNotOverrideExistingAuthentication() throws Exception {
             SecurityUser existing = createSecurityUser();

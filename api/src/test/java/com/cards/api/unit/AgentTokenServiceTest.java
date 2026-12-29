@@ -156,6 +156,22 @@ class AgentTokenServiceTest {
         }
     }
 
+    // ======================== TOUCH LAST USED ========================
+
+    @Nested
+    @DisplayName("touchLastUsed")
+    class TouchLastUsed {
+
+        @Test
+        @DisplayName("should pass the 1-minute throttle threshold to the atomic conditional update")
+        void shouldPassThrottleThreshold() {
+            service.touchLastUsed(7L);
+
+            verify(agentTokenRepository).updateLastUsedAtIfStale(
+                    7L, NOW, NOW.minus(AgentTokenService.LAST_USED_AT_THROTTLE));
+        }
+    }
+
     // ======================== REVOKE ========================
 
     @Nested
