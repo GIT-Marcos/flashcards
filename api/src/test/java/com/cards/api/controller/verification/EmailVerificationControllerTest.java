@@ -3,6 +3,7 @@ package com.cards.api.controller.verification;
 import com.cards.api.config.ApplicationConfig;
 import com.cards.api.infraestructure.config.Config;
 import com.cards.api.security.SecurityConfig;
+import com.cards.api.repo.AgentTokenRepository;
 import com.cards.api.service.CustomUserDetailService;
 import com.cards.api.service.JwtService;
 import com.cards.api.service.VerificationService;
@@ -31,6 +32,8 @@ class EmailVerificationControllerTest {
     private VerificationService verificationService;
     @MockitoBean
     private JwtService jwtService;
+    @MockitoBean
+    private AgentTokenRepository agentTokenRepository;
     @MockitoBean
     private CustomUserDetailService customUserDetailService;
 
