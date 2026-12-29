@@ -268,6 +268,9 @@ que describen el alcance (solo gestión de Decks/Cards).
 | Tool                                        | Parámetros                              | Notas                                                                          |
 |---------------------------------------------|-----------------------------------------|--------------------------------------------------------------------------------|
 | `list_decks(pageSize, lastId, cursorValue)` | `pageSize` ≤ 100, keyset sobre `createdAt` | Devuelve `{decks[], pagination{hasNext, lastId, cursorValue}}`; solo decks del dueño |
+| `create_deck(name)`                         | nombre ≤ 100 (misma validación que REST) | Devuelve el deck creado (incl. `id`); duplicado → error-content "already exists" |
+| `update_deck(deckId, name)`                 | nombre ≤ 100 (misma validación que REST) | Renombra solo decks del dueño; ajeno o inexistente → "Deck not found" genérico |
+| `delete_deck(deckId)`                       | —                                       | Borra el deck y sus cards en cascada (acción referencial de DB); ajeno o inexistente → "Deck not found" genérico; devuelve `{deleted, deckId}` |
 
 - **Test seam:** `McpServerIntegrationTest` — cliente MCP SDK real (`HttpClientStreamableHttpTransport`) contra
   `/mcp` sobre la app completa con Testcontainers: handshake, `tools/list`, tool call OK (aislamiento entre

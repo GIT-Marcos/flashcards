@@ -1,7 +1,9 @@
 package com.cards.api.mcp;
 
 import com.cards.api.dto.SecurityUser;
+import com.cards.api.dto.request.CreateDeckRequest;
 import com.cards.api.dto.request.CursorPaginationRequest;
+import com.cards.api.dto.request.PatchDeckRequest;
 import com.cards.api.dto.response.DeckResponse;
 import com.cards.api.service.DeckService;
 import org.springframework.ai.mcp.annotation.McpTool;
@@ -12,13 +14,21 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.Validator;
+
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.List;
+import java.util.Set;
 
 /**
  * MCP tools exposing the connected user's decks (ADR-0006). Thin adapters over the existing
  * {@link DeckService} — all business rules (validations, pagination, ownership) live there.
+ * Bean validation on the request DTOs runs here with the same {@link jakarta.validation.Validator}
+ * the REST controllers use via {@code @Valid}, so MCP callers face identical validation rules.
+ * Each request DTO constrains a single field, so reporting the first violation matches what REST
+ * would surface for the same payload.
  * <p>
  * The acting user comes from the {@link SecurityContextHolder}, populated by the
  * {@code AgentTokenAuthenticationFilter} for {@code /mcp/**} traffic. Tools therefore only ever
@@ -31,10 +41,12 @@ public class DeckMcpTools {
 
     private final DeckService deckService;
     private final JsonMapper jsonMapper;
+    private final Validator validator;
 
-    public DeckMcpTools(DeckService deckService, JsonMapper jsonMapper) {
+    public DeckMcpTools(DeckService deckService, JsonMapper jsonMapper, Validator validator) {
         this.deckService = deckService;
         this.jsonMapper = jsonMapper;
+        this.validator = validator;
     }
 
     /**
@@ -64,10 +76,76 @@ public class DeckMcpTools {
             new Pagination(hasNext(window, last), last == null ? null : last.id(),
                 last == null ? null : last.createdAt()));
 
+        return serialize(page);
+    }
+
+    private String serialize(Object payload) {
         try {
-            return jsonMapper.writeValueAsString(page);
+            return jsonMapper.writeValueAsString(payload);
         } catch (Exception ex) {
-            throw new IllegalStateException("Failed to serialize list_decks result", ex);
+            throw new IllegalStateException("Failed to serialize MCP tool result", ex);
+        }
+    }
+
+    /**
+     * Creates a deck owned by the token owner. The {@link CreateDeckRequest} compact constructor
+     * sanitizes the name exactly as in the REST flow; bean validation runs on the same DTO the
+     * REST controllers validate, and business rules (duplicates, ownership) live in
+     * {@link DeckService#create}.
+     */
+    @McpTool(name = "create_deck",
+        description = "Create a new flashcard deck for the connected user. Returns the created deck, including its id.")
+    public String createDeck(
+        @McpToolParam(description = "Deck name, at most 100 characters", required = true) String name) {
+
+        Long userId = requireUserId();
+        CreateDeckRequest request = new CreateDeckRequest(name);
+        validate(request);
+        return serialize(deckService.create(userId, request));
+    }
+
+    /**
+     * Renames one of the token owner's decks. A foreign or missing deck produce the same generic
+     * "Deck not found" error content, decided by {@link DeckService#patch} — existence is never
+     * revealed for decks the agent does not own.
+     */
+    @McpTool(name = "update_deck",
+        description = "Rename one of the connected user's flashcard decks. Returns the updated deck.")
+    public String updateDeck(
+        @McpToolParam(description = "ID of the deck to rename", required = true) Long deckId,
+        @McpToolParam(description = "New deck name, at most 100 characters", required = true) String name) {
+
+        Long userId = requireUserId();
+        PatchDeckRequest request = new PatchDeckRequest(name);
+        validate(request);
+        return serialize(deckService.patch(deckId, userId, request));
+    }
+
+    /**
+     * Deletes one of the token owner's decks. Cascade removal of its cards is a DB referential
+     * action (Flyway V1), the same path the REST endpoint takes via {@link DeckService#delete}.
+     * A foreign or missing deck produce the same generic "Deck not found" error content.
+     */
+    @McpTool(name = "delete_deck",
+        description = "Delete one of the connected user's flashcard decks. The deck's cards are removed with it.")
+    public String deleteDeck(
+        @McpToolParam(description = "ID of the deck to delete", required = true) Long deckId) {
+
+        Long userId = requireUserId();
+        deckService.delete(deckId, userId);
+        return serialize(new DeletedDeck(deckId));
+    }
+
+    record DeletedDeck(boolean deleted, Long deckId) {
+        DeletedDeck(Long deckId) {
+            this(true, deckId);
+        }
+    }
+
+    private <T> void validate(T request) {
+        Set<ConstraintViolation<T>> violations = validator.validate(request);
+        if (!violations.isEmpty()) {
+            throw new IllegalArgumentException(violations.iterator().next().getMessage());
         }
     }
 
