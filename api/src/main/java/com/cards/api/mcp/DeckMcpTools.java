@@ -48,13 +48,14 @@ public class DeckMcpTools {
         @McpToolParam(description = "createdAt of the last deck from the previous page, ISO-8601 instant", required = false)
         String cursorValue) {
 
-        Long userId = support.requireUserId();
-        Instant cursor = support.parseCursor(cursorValue);
+        return support.executeTool(userId -> {
+            Instant cursor = support.parseCursor(cursorValue);
 
-        Window<DeckResponse> window = deckService.getDecks(userId,
-            CursorPaginationRequest.forDecks(lastId, cursor, pageSize, null));
+            Window<DeckResponse> window = deckService.getDecks(userId,
+                CursorPaginationRequest.forDecks(lastId, cursor, pageSize, null));
 
-        return support.serialize(support.page("decks", window, DeckResponse::id, DeckResponse::createdAt));
+            return support.serialize(support.page("decks", window, DeckResponse::id, DeckResponse::createdAt));
+        });
     }
 
     /**
@@ -68,10 +69,11 @@ public class DeckMcpTools {
     public String createDeck(
         @McpToolParam(description = "Deck name, at most 100 characters", required = true) String name) {
 
-        Long userId = support.requireUserId();
-        CreateDeckRequest request = new CreateDeckRequest(name);
-        support.validate(request);
-        return support.serialize(deckService.create(userId, request));
+        return support.executeTool(userId -> {
+            CreateDeckRequest request = new CreateDeckRequest(name);
+            support.validate(request);
+            return support.serialize(deckService.create(userId, request));
+        });
     }
 
     /**
@@ -85,10 +87,11 @@ public class DeckMcpTools {
         @McpToolParam(description = "ID of the deck to rename", required = true) Long deckId,
         @McpToolParam(description = "New deck name, at most 100 characters", required = true) String name) {
 
-        Long userId = support.requireUserId();
-        PatchDeckRequest request = new PatchDeckRequest(name);
-        support.validate(request);
-        return support.serialize(deckService.patch(deckId, userId, request));
+        return support.executeTool(userId -> {
+            PatchDeckRequest request = new PatchDeckRequest(name);
+            support.validate(request);
+            return support.serialize(deckService.patch(deckId, userId, request));
+        });
     }
 
     /**
@@ -101,8 +104,9 @@ public class DeckMcpTools {
     public String deleteDeck(
         @McpToolParam(description = "ID of the deck to delete", required = true) Long deckId) {
 
-        Long userId = support.requireUserId();
-        deckService.delete(deckId, userId);
-        return support.serialize(new McpToolSupport.Deleted(deckId));
+        return support.executeTool(userId -> {
+            deckService.delete(deckId, userId);
+            return support.serialize(new McpToolSupport.Deleted(deckId));
+        });
     }
 }

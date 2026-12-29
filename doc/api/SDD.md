@@ -388,7 +388,7 @@ El sistema utiliza un formato estandarizado basado en **ProblemDetail (RFC-9457)
 | `403 Forbidden`             | Acceso denegado                       | `AccessDeniedException` (usuario autenticado sin el rol requerido; AccessDeniedHandler / GlobalExceptionHandler)                                               |
 | `404 Not Found`             | Recurso no encontrado                 | `ResourceNotFoundException`                                                                                                                                    |
 | `409 Conflict`              | Conflictos de concurrencia o unicidad | `ObjectOptimisticLockingFailureException`, `DuplicatedUserEmailException`, `DuplicatedUsernameException`, `DuplicatedDeckException`, `DuplicatedCardException` |
-| `429 Too Many Requests`     | Límite de peticiones excedido         | `RateLimitingFilter` escribe directamente `ProblemDetail` + header `Retry-After` (sin pasar por el `DispatcherServlet`)                                        |
+| `429 Too Many Requests`     | Límite de peticiones excedido         | `RateLimitingFilter` escribe directamente `ProblemDetail` + header `Retry-After` (sin pasar por el `DispatcherServlet`) en `/auth/**`; las tool calls MCP al agotar su bucket devuelven error-content de límite (nunca 500) |
 | `500 Internal Server Error` | Error inesperado                      | Fallback genérico                                                                                                                                              |
 
 #### Ejemplo: 409 Conflict (Optimistic Locking)
@@ -499,7 +499,8 @@ DomainException (abstract)
 ├── InvalidRefreshTokenException          → 401 UNAUTHORIZED
 ├── InvalidUnsubscribeTokenException      → 400 BAD_REQUEST
 ├── InvalidResetPasswordTokenException    → 400 BAD_REQUEST
-└── InvalidEmailVerificationException     → 400 BAD_REQUEST
+├── InvalidEmailVerificationException     → 400 BAD_REQUEST
+└── McpRateLimitExceededException         → 429 TOO_MANY_REQUESTS (error-content en tools MCP)
 ```
 
 `GlobalExceptionHandler` captura `DomainException` y mapea automáticamente al `HttpStatus` definido en cada subclase,
@@ -724,9 +725,11 @@ Todos usan:
 
 Implementado con **Bucket4j** + **Caffeine** mediante `RateLimitingFilter` + `RateLimitingConfig`:
 
-- **Alcance:** Solo se aplica a rutas `/auth/**` (signup, confirm, login, refresh-token, logout, forgot-password,
-  reset-password).
-- **Algoritmo:** Token-bucket por IP + path.
+- **Alcance:** Rutas `/auth/**` (signup, confirm, login, refresh-token, logout, forgot-password, reset-password)
+  mediante `RateLimitingFilter`, y tool calls del MCP Server (`/mcp`) mediante `McpRateLimiter` (bucket por usuario,
+  compartido entre sus Agent Tokens; handshake y `tools/list` no consumen bucket).
+- **Algoritmo:** Token-bucket por IP + path para auth; token-bucket por usuario para tool calls MCP (error-content
+  claro de límite, nunca 500).
 - **Bucket:** Creado por clave `{clientIP}:{path}` en un cache **Caffeine** (`Cache<String, Bucket>`), que acota la
   memoria y elimina el crecimiento ilimitado del `ConcurrentHashMap` original.
 - **Evicción:** Doble política — `maximumSize` (techo duro de entradas) + `expireAfterAccess` (TTL por inactividad).
@@ -745,7 +748,8 @@ Implementado con **Bucket4j** + **Caffeine** mediante `RateLimitingFilter` + `Ra
   límite por IP.
 - **Configuración:** Se define por endpoint en `application-*.yaml` bajo la propiedad
   `rate-limiter.auth.{signup,confirm,login,refresh-token,logout,forgot-password,reset-password}` con campos `capacity`,
-  `refillTokens`, `refillPeriod`. El cache de buckets se configura bajo `rate-limiter.cache` con campos
+  `refillTokens`, `refillPeriod`. El límite MCP se configura en `rate-limiter.mcp.per-minute` desde la env var
+  `MCP_RATE_LIMIT_PER_MINUTE` (default: `60`). El cache de buckets se configura bajo `rate-limiter.cache` con campos
   `maximum-size` (default: `100000`) y `expire-after-access` (default: `1h`).
 
 #### Prevención de Vulnerabilidades

@@ -82,6 +82,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
                 "rate-limiter.auth.login.capacity=100",
                 "rate-limiter.auth.login.refill-tokens=100",
                 "rate-limiter.auth.login.refill-period=1s",
+                "MCP_RATE_LIMIT_PER_MINUTE=5",
                 "application.security.verification-token-expiration=86400000",
                 "application.security.reset-token-expiration=900000"
         }
@@ -1164,6 +1165,102 @@ class McpServerIntegrationTest {
             JsonNode page = jsonOf(callToolJson(client, "list_decks", Map.of("pageSize", 250)));
 
             assertThat(page.get("decks").size()).isEqualTo(15);
+        }
+    }
+
+    // ======================== RATE LIMITING ========================
+
+    @Nested
+    @DisplayName("Per-user rate limiting of tool calls")
+    class RateLimiting {
+
+        // Mirrors MCP_RATE_LIMIT_PER_MINUTE=5 set on this test context.
+        private static final int LIMIT = 5;
+
+        @Test
+        @DisplayName("a burst of N+1 tool calls succeeds N times and rejects the excess with a clear rate limit error")
+        void burstRejectsExcessWithClearError() {
+            Agent agent = newAgent("burst");
+            McpSyncClient client = connect(agent.token());
+            client.initialize();
+
+            for (int i = 0; i < LIMIT; i++) {
+                callToolJson(client, "list_decks", Map.of());
+            }
+
+            McpSchema.CallToolResult limited = client.callTool(
+                    new McpSchema.CallToolRequest("list_decks", Map.of()));
+
+            assertThat(limited.isError()).isTrue();
+            assertThat(textContentOf(limited))
+                    .containsIgnoringCase("rate limit")
+                    .contains("5");
+        }
+
+        @Test
+        @DisplayName("the bucket is per user: one user's exhausted bucket does not block another")
+        void bucketIsPerUser() throws Exception {
+            Agent exhausted = newAgent("exhausted");
+            Agent other = newAgent("other");
+            McpSyncClient exhaustedClient = connect(exhausted.token());
+            McpSyncClient otherClient = connect(other.token());
+            exhaustedClient.initialize();
+            otherClient.initialize();
+
+            for (int i = 0; i < LIMIT; i++) {
+                callToolJson(exhaustedClient, "list_decks", Map.of());
+            }
+            McpSchema.CallToolResult limited = exhaustedClient.callTool(
+                    new McpSchema.CallToolRequest("list_decks", Map.of()));
+            assertThat(limited.isError()).isTrue();
+
+            JsonNode payload = jsonOf(callToolJson(otherClient, "list_decks", Map.of()));
+            assertThat(payload.get("decks").isArray()).isTrue();
+        }
+    }
+
+    // ======================== LAST USED AT ========================
+
+    @Nested
+    @DisplayName("Agent token lastUsedAt")
+    class LastUsedAt {
+
+        @Test
+        @DisplayName("a successful tool call updates lastUsedAt, visible via GET /users/me/agent-tokens, throttled to 1/min")
+        void successfulToolCallUpdatesLastUsedAtThrottled() throws Exception {
+            Agent agent = newAgent("last-used");
+            McpSyncClient client = connect(agent.token());
+            client.initialize();
+            callToolJson(client, "list_decks", Map.of());
+
+            String jwt = jwtService.generateToken(securityUserOf(agent.user()));
+            HttpResponse<String> firstResponse = rawGet("/users/me/agent-tokens", "Bearer " + jwt);
+            assertThat(firstResponse.statusCode()).isEqualTo(200);
+            JsonNode firstLastUsedAt = jsonOf(firstResponse.body()).get(0).get("lastUsedAt");
+            assertThat(firstLastUsedAt.isNull()).isFalse();
+            assertThat(firstLastUsedAt.asText()).isNotBlank();
+
+            callToolJson(client, "list_decks", Map.of());
+            HttpResponse<String> secondResponse = rawGet("/users/me/agent-tokens", "Bearer " + jwt);
+            assertThat(secondResponse.statusCode()).isEqualTo(200);
+            assertThat(jsonOf(secondResponse.body()).get(0).get("lastUsedAt").asText())
+                    .isEqualTo(firstLastUsedAt.asText());
+        }
+
+        @Test
+        @DisplayName("a failed tool call does not update lastUsedAt")
+        void failedToolCallDoesNotUpdateLastUsedAt() throws Exception {
+            Agent agent = newAgent("failed-tool");
+            McpSyncClient client = connect(agent.token());
+            client.initialize();
+            McpSchema.CallToolResult failed = client.callTool(new McpSchema.CallToolRequest("list_decks",
+                    Map.of("cursorValue", "not-an-instant")));
+            assertThat(failed.isError()).isTrue();
+
+            String jwt = jwtService.generateToken(securityUserOf(agent.user()));
+            HttpResponse<String> response = rawGet("/users/me/agent-tokens", "Bearer " + jwt);
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat(jsonOf(response.body()).get(0).get("lastUsedAt").isNull()).isTrue();
         }
     }
 

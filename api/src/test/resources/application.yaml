@@ -64,6 +64,8 @@ rate-limiter:
     logout: { capacity: 100, refill-tokens: 100, refill-period: 10s }
     forgot-password: { capacity: 100, refill-tokens: 100, refill-period: 10s }
     reset-password: { capacity: 100, refill-tokens: 100, refill-period: 10s }
+  mcp:
+    per-minute: ${MCP_RATE_LIMIT_PER_MINUTE:60}
 
 app:
   async:

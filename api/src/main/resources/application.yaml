@@ -120,6 +120,9 @@ rate-limiter:
       capacity: 5
       refill-tokens: 1
       refill-period: 60s
+  mcp:
+    # MCP tool calls per user per minute (shared across the user's Agent Tokens)
+    per-minute: ${MCP_RATE_LIMIT_PER_MINUTE:60}
   cache:
     maximum-size: 100000
     expire-after-access: 1h
