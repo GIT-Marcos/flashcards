@@ -131,7 +131,9 @@ la disciplina del flujo vive en las skills.
    - Por ticket: `/implement` con ventana de contexto fresca por ticket (`/clear` entre tickets).
    - Spec completa: `/implement-spec` — subagentes en paralelo sobre la frontera de tickets listos.
 4. **`/tdd`** dentro de la implementación (rojo-verde-refactor, una slice vertical cada vez).
-5. **`/code-review`** — revisión de dos ejes (Standards + Spec) del diff; **`/pr`** para el cuerpo del PR.
+5. **`/code-review`** — revisión de dos ejes (Standards + Spec) del diff; **`/pr`** para el cuerpo del PR —
+   como mínimo la estructura del repo [`.github/pull_request_template.md`](.github/pull_request_template.md);
+   PRs grandes pueden añadir el visual de la skill (diff-sketch, Mermaid) dentro de "Qué cambia".
 6. **`/retro`** — al cerrar una sesión, propone mejoras al entorno del agente (checks deterministas,
    estándares de código), no al código.
 
