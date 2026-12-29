@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {AGENT_TOKEN_NAME_MAX} from './constants';
 
 const passwordSchema = z
     .string()
@@ -37,6 +38,10 @@ export const cardSchema = z.object({
     back: z.string().min(1, 'backRequired').max(5000, 'backMax'),
 });
 
+export const agentTokenSchema = z.object({
+    name: z.string().trim().min(1, 'agentTokenNameRequired').max(AGENT_TOKEN_NAME_MAX, 'agentTokenNameMax'),
+});
+
 export const profileSchema = z.object({
     username: z.string().min(4, 'usernameMin').max(20, 'usernameMax20'),
     email: z.string().email('emailInvalid').max(100, 'emailMax'),
@@ -60,6 +65,7 @@ export type LoginFormData = z.infer<typeof loginSchema>;
 export type RegisterFormData = z.infer<typeof registerSchema>;
 export type DeckFormData = z.infer<typeof deckSchema>;
 export type CardFormData = z.infer<typeof cardSchema>;
+export type AgentTokenFormData = z.infer<typeof agentTokenSchema>;
 export type ProfileFormData = z.infer<typeof profileSchema>;
 export type ChangePasswordFormData = z.infer<typeof changePasswordSchema>;
 

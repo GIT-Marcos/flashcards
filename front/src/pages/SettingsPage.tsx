@@ -11,6 +11,7 @@ import {Card} from '@/components/ui/Card';
 import {SkeletonCard} from '@/components/ui/Skeleton';
 import {ErrorState} from '@/components/shared/ErrorState';
 import {ConfirmDialog} from '@/components/shared/ConfirmDialog';
+import {AgentTokensSection} from '@/components/settings/AgentTokensSection';
 import {
     type ChangePasswordFormData,
     changePasswordSchema,
@@ -326,6 +327,9 @@ export function SettingsPage() {
                     ]}
                 />
             </Card>
+
+            {/* AI Agent (MCP) */}
+            <AgentTokensSection/>
 
             {/* Danger Zone */}
             <Card className="border-red-200">
