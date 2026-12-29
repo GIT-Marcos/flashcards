@@ -13,6 +13,9 @@ export const QUALITY_LABELS: Record<number, { color: string }> = {
 
 export const PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@#$%^&+=!])[^\s]{8,20}$/;
 
+export const MAX_AGENT_TOKENS = 5;
+export const AGENT_TOKEN_NAME_MAX = 100;
+
 export const SESSION_THRESHOLD_MIN = 5;
 export const SESSION_THRESHOLD_MAX = 360;
 export const START_OF_DAY_MIN = 0;

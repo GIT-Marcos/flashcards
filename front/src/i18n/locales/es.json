@@ -159,7 +159,33 @@
     "timezone": "Zona horaria",
     "timezoneStored": "Almacenada: {{zone}}",
     "timezoneChanged": "Tu zona horaria ha cambiado a {{browser}}. Cierra sesión y vuelve a iniciar sesión para actualizarla.",
-    "timezoneHint": "El servidor usa tu zona horaria para programar notificaciones a tu hora preferida."
+    "timezoneHint": "El servidor usa tu zona horaria para programar notificaciones a tu hora preferida.",
+    "agentTokens": {
+      "title": "Agente IA (MCP)",
+      "description": "Conecta tu propio agente IA para gestionar tus mazos y tarjetas mediante el servidor MCP. Crea un token por cliente y revoca los que ya no uses.",
+      "activeTokens": "Tokens activos",
+      "noTokens": "Aún no tienes tokens activos.",
+      "createdAt": "Creado {{date}}",
+      "lastUsedAt": "Último uso {{date}}",
+      "neverUsed": "Nunca usado",
+      "revoke": "Revocar",
+      "revokeNamed": "Revocar {{name}}",
+      "revokeTokenTitle": "Revocar token",
+      "revokeConfirm": "¿Estás seguro de que quieres revocar \"{{name}}\"? Cualquier agente que use este token dejará de funcionar inmediatamente.",
+      "createTitle": "Crear token",
+      "tokenName": "Nombre del token",
+      "tokenNamePlaceholder": "ej., Claude Code",
+      "createToken": "Crear token",
+      "limitReached": "Has alcanzado el máximo de {{max}} tokens activos. Revoca uno antes de crear otro.",
+      "newTokenTitle": "Nuevo token creado",
+      "newTokenWarning": "Copia este token ahora. No se volverá a mostrar.",
+      "copyToken": "Copiar token",
+      "dismissToken": "Ya lo guardé",
+      "snippetTitle": "Configuración del cliente MCP",
+      "snippetHint": "Pega este snippet en la configuración de tu cliente MCP. Sustituye YOUR_AGENT_TOKEN por un token activo.",
+      "snippetHintWithToken": "Este snippet incluye tu nuevo token. Pégalo en la configuración de tu cliente MCP.",
+      "copySnippet": "Copiar snippet"
+    }
   },
   "quality": {
     "0": "No recordado",
@@ -190,7 +216,9 @@
     "frontMax": "El anverso debe tener como máximo 255 caracteres",
     "backRequired": "El reverso es obligatorio",
     "backMax": "El reverso debe tener como máximo 5000 caracteres",
-    "currentPasswordRequired": "La contraseña actual es obligatoria"
+    "currentPasswordRequired": "La contraseña actual es obligatoria",
+    "agentTokenNameRequired": "El nombre del token es obligatorio",
+    "agentTokenNameMax": "El nombre del token debe tener como máximo 100 caracteres"
   },
   "toast": {
     "welcomeBack": "¡Bienvenido de nuevo!",
@@ -204,7 +232,11 @@
     "passwordChanged": "¡Contraseña cambiada!",
     "accountDeleted": "Cuenta eliminada.",
     "tooManyRequests": "Demasiadas solicitudes. Inténtalo de nuevo más tarde.",
-    "verificationSent": "Correo de verificación enviado. Revisa tu bandeja de entrada."
+    "verificationSent": "Correo de verificación enviado. Revisa tu bandeja de entrada.",
+    "agentTokenCreated": "¡Token de agente creado!",
+    "agentTokenRevoked": "Token de agente revocado.",
+    "copiedToClipboard": "Copiado al portapapeles",
+    "copyFailed": "No se pudo copiar al portapapeles"
   },
   "error": {
     "title": "Error",

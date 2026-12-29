@@ -159,7 +159,33 @@
     "timezone": "Timezone",
     "timezoneStored": "Stored: {{zone}}",
     "timezoneChanged": "Your timezone has changed to {{browser}}. Sign out and sign in again to update it.",
-    "timezoneHint": "The server uses your timezone to schedule notifications at your preferred hour."
+    "timezoneHint": "The server uses your timezone to schedule notifications at your preferred hour.",
+    "agentTokens": {
+      "title": "AI Agent (MCP)",
+      "description": "Connect your own AI agent to manage your decks and cards through the MCP server. Create a token for each client and revoke the ones you no longer use.",
+      "activeTokens": "Active tokens",
+      "noTokens": "You don't have any active tokens yet.",
+      "createdAt": "Created {{date}}",
+      "lastUsedAt": "Last used {{date}}",
+      "neverUsed": "Never used",
+      "revoke": "Revoke",
+      "revokeNamed": "Revoke {{name}}",
+      "revokeTokenTitle": "Revoke token",
+      "revokeConfirm": "Are you sure you want to revoke \"{{name}}\"? Any agent using this token will stop working immediately.",
+      "createTitle": "Create token",
+      "tokenName": "Token name",
+      "tokenNamePlaceholder": "e.g., Claude Code",
+      "createToken": "Create token",
+      "limitReached": "You've reached the maximum of {{max}} active tokens. Revoke one before creating another.",
+      "newTokenTitle": "New token created",
+      "newTokenWarning": "Copy this token now. It won't be shown again.",
+      "copyToken": "Copy token",
+      "dismissToken": "I've saved it",
+      "snippetTitle": "MCP client configuration",
+      "snippetHint": "Paste this snippet into your MCP client configuration. Replace YOUR_AGENT_TOKEN with an active token.",
+      "snippetHintWithToken": "This snippet includes your new token. Paste it into your MCP client configuration.",
+      "copySnippet": "Copy snippet"
+    }
   },
   "quality": {
     "0": "Not remembered",
@@ -190,7 +216,9 @@
     "frontMax": "Front must be at most 255 characters",
     "backRequired": "Back is required",
     "backMax": "Back must be at most 5000 characters",
-    "currentPasswordRequired": "Current password is required"
+    "currentPasswordRequired": "Current password is required",
+    "agentTokenNameRequired": "Token name is required",
+    "agentTokenNameMax": "Token name must be at most 100 characters"
   },
   "toast": {
     "welcomeBack": "Welcome back!",
@@ -204,7 +232,11 @@
     "passwordChanged": "Password changed!",
     "accountDeleted": "Account deleted.",
     "tooManyRequests": "Too many requests. Please try again later.",
-    "verificationSent": "Verification email sent. Please check your inbox."
+    "verificationSent": "Verification email sent. Please check your inbox.",
+    "agentTokenCreated": "Agent token created!",
+    "agentTokenRevoked": "Agent token revoked.",
+    "copiedToClipboard": "Copied to clipboard",
+    "copyFailed": "Could not copy to clipboard"
   },
   "error": {
     "title": "Error",
