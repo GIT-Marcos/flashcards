@@ -1,0 +1,95 @@
+package com.cards.api.mcp;
+
+import com.cards.api.dto.SecurityUser;
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.Validator;
+import org.springframework.data.domain.Window;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Component;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
+import java.util.Set;
+
+/**
+ * Shared plumbing for the MCP tool adapters: identity resolution from the {@link SecurityContextHolder},
+ * bean validation with the same {@link Validator} the REST controllers use, compact JSON serialization
+ * with the MCP stack's Jackson 3 {@link JsonMapper}, and keyset-cursor parsing.
+ * <p>
+ * The acting user comes from the {@link SecurityContextHolder}, populated by the
+ * {@code AgentTokenAuthenticationFilter} for {@code /mcp/**} traffic, so tools only ever reach the
+ * token owner's data: another user's resource is indistinguishable from a missing one.
+ */
+@Component
+class McpToolSupport {
+
+    private final JsonMapper jsonMapper;
+    private final Validator validator;
+
+    McpToolSupport(JsonMapper jsonMapper, Validator validator) {
+        this.jsonMapper = jsonMapper;
+        this.validator = validator;
+    }
+
+    /**
+     * Resolves the token owner's user id. Unreachable through /mcp: the Agent Token filter always leaves an authenticated user.
+     */
+    Long requireUserId() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication != null && authentication.getPrincipal() instanceof SecurityUser securityUser) {
+            return securityUser.userId();
+        }
+        throw new IllegalStateException("No authenticated agent identity for MCP tool call");
+    }
+
+    /**
+     * Bean validation on the same DTOs the REST controllers validate via {@code @Valid}; reports the first violation.
+     */
+    <T> void validate(T request) {
+        Set<ConstraintViolation<T>> violations = validator.validate(request);
+        if (!violations.isEmpty()) {
+            throw new IllegalArgumentException(violations.iterator().next().getMessage());
+        }
+    }
+
+    /**
+     * Serializes a tool result as compact JSON for LLM consumption (Jackson 3, the MCP stack's mapper).
+     */
+    String serialize(Object payload) {
+        try {
+            return jsonMapper.writeValueAsString(payload);
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to serialize MCP tool result", ex);
+        }
+    }
+
+    /**
+     * Parses the ISO-8601 keyset cursor; malformed values become helpful error content so the model can self-correct.
+     */
+    Instant parseCursor(String cursorValue) {
+        if (cursorValue == null || cursorValue.isBlank()) {
+            return null;
+        }
+        try {
+            return Instant.parse(cursorValue);
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException(
+                    "cursorValue must be an ISO-8601 instant, e.g. 2026-05-19T10:30:00Z", ex);
+        }
+    }
+
+    /**
+     * True when the window has a next page anchored on a non-empty last item.
+     */
+    <T> boolean hasNext(Window<T> window, T last) {
+        return window.hasNext() && last != null;
+    }
+
+    /**
+     * Cursor bookkeeping shared by every list tool; each tool names its own items field in JSON.
+     */
+    record Pagination(boolean hasNext, Long lastId, Instant cursorValue) {
+    }
+}

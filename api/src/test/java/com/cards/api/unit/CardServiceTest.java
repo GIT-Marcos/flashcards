@@ -3,6 +3,7 @@ package com.cards.api.unit;
 import com.cards.api.dto.request.CreateCardRequest;
 import com.cards.api.dto.request.CursorPaginationRequest;
 import com.cards.api.dto.request.PatchCardRequest;
+import com.cards.api.dto.response.CardBulkCreateResponse;
 import com.cards.api.dto.response.CardResponse;
 import com.cards.api.entity.Card;
 import com.cards.api.entity.Deck;
@@ -13,6 +14,8 @@ import com.cards.api.mapper.CardMapper;
 import com.cards.api.repo.CardRepository;
 import com.cards.api.repo.DeckRepository;
 import com.cards.api.service.CardService;
+import jakarta.validation.Validation;
+import jakarta.validation.Validator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -58,9 +61,11 @@ class CardServiceTest {
     private static final Long DECK_ID = 10L;
     private static final Long CARD_ID = 100L;
 
+    private static final Validator VALIDATOR = Validation.buildDefaultValidatorFactory().getValidator();
+
     @BeforeEach
     void setUp() {
-        cardService = new CardService(cardRepo, deckRepo, cardMapper, clock);
+        cardService = new CardService(cardRepo, deckRepo, cardMapper, clock, VALIDATOR);
     }
 
     // ======================== HELPERS ========================
@@ -170,6 +175,187 @@ class CardServiceTest {
 
             assertThatThrownBy(() -> cardService.create(DECK_ID, USER_ID, request))
                 .isInstanceOf(DuplicatedCardException.class);
+        }
+    }
+
+    // ======================== CREATE BULK (MCP agent flow, 1-50 cards) ========================
+
+    @Nested
+    @DisplayName("createBulk")
+    class CreateBulk {
+
+        @Test
+        @DisplayName("should reject a null list with a clear message")
+        void shouldRejectNullCards() {
+            assertThatThrownBy(() -> cardService.createBulk(DECK_ID, USER_ID, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("between 1 and 50");
+
+            verifyNoInteractions(deckRepo, cardRepo);
+        }
+
+        @Test
+        @DisplayName("should reject an empty list with a clear message")
+        void shouldRejectEmptyCards() {
+            assertThatThrownBy(() -> cardService.createBulk(DECK_ID, USER_ID, List.of()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("between 1 and 50");
+
+            verifyNoInteractions(deckRepo, cardRepo);
+        }
+
+        @Test
+        @DisplayName("should reject more than 50 cards with a clear message")
+        void shouldRejectMoreThanFiftyCards() {
+            List<CreateCardRequest> tooMany = new java.util.ArrayList<>();
+            for (int i = 0; i < 51; i++) {
+                tooMany.add(new CreateCardRequest("front " + i, "back " + i));
+            }
+
+            assertThatThrownBy(() -> cardService.createBulk(DECK_ID, USER_ID, tooMany))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("between 1 and 50");
+
+            verifyNoInteractions(deckRepo, cardRepo);
+        }
+
+        @Test
+        @DisplayName("should throw ResourceNotFoundException with generic message when deck is foreign or missing")
+        void shouldThrowWhenDeckDoesNotBelongToUser() {
+            List<CreateCardRequest> cards = List.of(new CreateCardRequest("hola", "hello"));
+
+            when(deckRepo.findByIdAndUserId(DECK_ID, USER_ID)).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> cardService.createBulk(DECK_ID, USER_ID, cards))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessage("Deck not found");
+
+            verifyNoInteractions(cardRepo);
+        }
+
+        @Test
+        @DisplayName("should create all valid cards in one call and mark the deck as pending")
+        void shouldCreateAllValidCards() {
+            CreateCardRequest first = new CreateCardRequest("hola", "hello");
+            CreateCardRequest second = new CreateCardRequest("adiós", "goodbye");
+            Deck deck = createOwnedDeck();
+            Card savedFirst = createCard(11L, "hola", "hello");
+            Card savedSecond = createCard(12L, "adiós", "goodbye");
+
+            when(deckRepo.findByIdAndUserId(DECK_ID, USER_ID)).thenReturn(Optional.of(deck));
+            when(cardRepo.findFrontsByDeckId(DECK_ID)).thenReturn(List.of());
+            when(cardMapper.toEntity(any(Deck.class), any(CreateCardRequest.class), any()))
+                .thenReturn(createCard(null, "hola", "hello"), createCard(null, "adiós", "goodbye"));
+            when(cardRepo.save(any(Card.class))).thenReturn(savedFirst, savedSecond);
+            when(cardMapper.toResponse(any(Card.class)))
+                .thenReturn(createCardResponse(11L, "hola", "hello", now()),
+                    createCardResponse(12L, "adiós", "goodbye", now()));
+
+            CardBulkCreateResponse response = cardService.createBulk(DECK_ID, USER_ID, List.of(first, second));
+
+            assertThat(response.created()).hasSize(2);
+            assertThat(response.createdCount()).isEqualTo(2);
+            assertThat(response.skippedCount()).isZero();
+            assertThat(response.created()).extracting(CardResponse::front)
+                .containsExactly("hola", "adiós");
+            assertThat(deck.getHasPendingCards()).isTrue();
+        }
+
+        @Test
+        @DisplayName("should skip cards that fail the same bean validation as REST and report the count")
+        void shouldSkipInvalidCards() {
+            List<CreateCardRequest> cards = List.of(
+                new CreateCardRequest("hola", "hello"),
+                new CreateCardRequest("   ", "blank front"),
+                new CreateCardRequest("x".repeat(256), "front too long"),
+                new CreateCardRequest("back too long", "x".repeat(5001)));
+            Deck deck = createOwnedDeck();
+            Card saved = createCard(CARD_ID, "hola", "hello");
+
+            when(deckRepo.findByIdAndUserId(DECK_ID, USER_ID)).thenReturn(Optional.of(deck));
+            when(cardRepo.findFrontsByDeckId(DECK_ID)).thenReturn(List.of());
+            when(cardMapper.toEntity(any(Deck.class), any(CreateCardRequest.class), any()))
+                .thenReturn(createCard(null, "hola", "hello"));
+            when(cardRepo.save(any(Card.class))).thenReturn(saved);
+            when(cardMapper.toResponse(saved)).thenReturn(createCardResponse(CARD_ID, "hola", "hello", now()));
+
+            CardBulkCreateResponse response = cardService.createBulk(DECK_ID, USER_ID, cards);
+
+            assertThat(response.createdCount()).isEqualTo(1);
+            assertThat(response.skippedCount()).isEqualTo(3);
+            assertThat(response.created().getFirst().front()).isEqualTo("hola");
+            assertThat(deck.getHasPendingCards()).isTrue();
+        }
+
+        @Test
+        @DisplayName("should skip cards whose front already exists in the deck (case-insensitive)")
+        void shouldSkipDuplicateFrontAlreadyInDeck() {
+            List<CreateCardRequest> cards = List.of(
+                new CreateCardRequest("HOLA", "duplicate of existing"),
+                new CreateCardRequest("nueva", "fresh card"));
+            Deck deck = createOwnedDeck();
+            Card saved = createCard(CARD_ID, "nueva", "fresh card");
+
+            when(deckRepo.findByIdAndUserId(DECK_ID, USER_ID)).thenReturn(Optional.of(deck));
+            when(cardRepo.findFrontsByDeckId(DECK_ID)).thenReturn(List.of("hola"));
+            when(cardMapper.toEntity(any(Deck.class), any(CreateCardRequest.class), any()))
+                .thenReturn(createCard(null, "nueva", "fresh card"));
+            when(cardRepo.save(any(Card.class))).thenReturn(saved);
+            when(cardMapper.toResponse(saved)).thenReturn(createCardResponse(CARD_ID, "nueva", "fresh card", now()));
+
+            CardBulkCreateResponse response = cardService.createBulk(DECK_ID, USER_ID, cards);
+
+            assertThat(response.createdCount()).isEqualTo(1);
+            assertThat(response.skippedCount()).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("should skip duplicates within the batch itself")
+        void shouldSkipInBatchDuplicateFront() {
+            List<CreateCardRequest> cards = List.of(
+                new CreateCardRequest("hola", "first"),
+                new CreateCardRequest("hola", "second"));
+            Deck deck = createOwnedDeck();
+            Card saved = createCard(CARD_ID, "hola", "first");
+
+            when(deckRepo.findByIdAndUserId(DECK_ID, USER_ID)).thenReturn(Optional.of(deck));
+            // The first insert lands in the in-memory set before the second item is checked.
+            when(cardRepo.findFrontsByDeckId(DECK_ID)).thenReturn(List.of());
+            when(cardMapper.toEntity(any(Deck.class), any(CreateCardRequest.class), any()))
+                .thenReturn(createCard(null, "hola", "first"));
+            when(cardRepo.save(any(Card.class))).thenReturn(saved);
+            when(cardMapper.toResponse(saved)).thenReturn(createCardResponse(CARD_ID, "hola", "first", now()));
+
+            CardBulkCreateResponse response = cardService.createBulk(DECK_ID, USER_ID, cards);
+
+            assertThat(response.createdCount()).isEqualTo(1);
+            assertThat(response.skippedCount()).isEqualTo(1);
+            verify(cardRepo, times(1)).save(any(Card.class));
+        }
+
+        @Test
+        @DisplayName("should skip a card when the database rejects the insert and keep creating the rest")
+        void shouldSkipDataIntegrityViolationAndContinue() {
+            List<CreateCardRequest> cards = List.of(
+                new CreateCardRequest("primera", "one"),
+                new CreateCardRequest("segunda", "two"));
+            Deck deck = createOwnedDeck();
+            Card savedSecond = createCard(12L, "segunda", "two");
+
+            when(deckRepo.findByIdAndUserId(DECK_ID, USER_ID)).thenReturn(Optional.of(deck));
+            when(cardRepo.findFrontsByDeckId(DECK_ID)).thenReturn(List.of());
+            when(cardMapper.toEntity(any(Deck.class), any(CreateCardRequest.class), any()))
+                .thenReturn(createCard(null, "primera", "one"), createCard(null, "segunda", "two"));
+            when(cardRepo.save(any(Card.class)))
+                .thenThrow(new DataIntegrityViolationException("unique"))
+                .thenReturn(savedSecond);
+            when(cardMapper.toResponse(savedSecond)).thenReturn(createCardResponse(12L, "segunda", "two", now()));
+
+            CardBulkCreateResponse response = cardService.createBulk(DECK_ID, USER_ID, cards);
+
+            assertThat(response.createdCount()).isEqualTo(1);
+            assertThat(response.skippedCount()).isEqualTo(1);
+            assertThat(response.created().getFirst().front()).isEqualTo("segunda");
         }
     }
 

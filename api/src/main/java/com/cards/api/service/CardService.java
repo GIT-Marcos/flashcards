@@ -3,6 +3,7 @@ package com.cards.api.service;
 import com.cards.api.dto.request.CreateCardRequest;
 import com.cards.api.dto.request.CursorPaginationRequest;
 import com.cards.api.dto.request.PatchCardRequest;
+import com.cards.api.dto.response.CardBulkCreateResponse;
 import com.cards.api.dto.response.CardResponse;
 import com.cards.api.entity.Card;
 import com.cards.api.entity.Deck;
@@ -12,6 +13,10 @@ import com.cards.api.mapper.CardMapper;
 import com.cards.api.repo.CardRepository;
 import com.cards.api.repo.DeckRepository;
 import com.cards.api.specification.CardSpecifications;
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.Validator;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Window;
 import org.springframework.data.jpa.domain.Specification;
@@ -20,20 +25,33 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 public class CardService {
+
+    private static final Logger log = LoggerFactory.getLogger(CardService.class);
+
+    /** Upper bound of a single bulk creation call (the agent flow). */
+    public static final int MAX_BULK_CARDS = 50;
 
     private final CardRepository cardRepo;
     private final DeckRepository deckRepo;
     private final CardMapper cardMapper;
     private final Clock clock;
+    private final Validator validator;
 
-    public CardService(CardRepository cardRepo, DeckRepository deckRepo, CardMapper cardMapper, Clock clock) {
+    public CardService(CardRepository cardRepo, DeckRepository deckRepo, CardMapper cardMapper, Clock clock,
+                       Validator validator) {
         this.cardRepo = cardRepo;
         this.deckRepo = deckRepo;
         this.cardMapper = cardMapper;
         this.clock = clock;
+        this.validator = validator;
     }
 
     @Transactional
@@ -45,13 +63,71 @@ public class CardService {
             throw new DuplicatedCardException(request.front());
 
         try {
-            Card toPersist = cardMapper.toEntity(managedDeck, request, Instant.now(clock));
-            toPersist = cardRepo.save(toPersist);
-            managedDeck.setHasPendingCards(true);
-            return cardMapper.toResponse(toPersist);
+            return persist(managedDeck, request);
         } catch (DataIntegrityViolationException ex) {
             throw new DuplicatedCardException(request.front());
         }
+    }
+
+    /**
+     * Creates 1 to {@value #MAX_BULK_CARDS} cards in one call — the agent-friendly bulk flow
+     * (MCP, ADR-0006), mirroring the retired AI generator behavior: cards that fail the same
+     * bean validation the REST API applies (front ≤255, back ≤5000) or duplicate an existing
+     * front (case-insensitive, enforced by the DB unique index too) are skipped instead of
+     * failing the whole call, and both counts are reported. The deck must belong to the user;
+     * otherwise the generic "Deck not found" is thrown, so a foreign deck is indistinguishable
+     * from a missing one.
+     * <p>
+     * Duplicate detection is in-memory over one preload of the deck's fronts, which makes both
+     * pre-existing and in-batch duplicates deterministic regardless of Hibernate flush timing;
+     * the DB unique index stays as the backstop for concurrent inserts (caught per item and
+     * skipped, since a racing card is exactly a duplicate).
+     */
+    @Transactional
+    public CardBulkCreateResponse createBulk(Long deckId, Long authUserId, List<CreateCardRequest> requests) {
+        if (requests == null || requests.isEmpty() || requests.size() > MAX_BULK_CARDS) {
+            throw new IllegalArgumentException(
+                "cards must contain between 1 and " + MAX_BULK_CARDS + " cards");
+        }
+
+        Deck managedDeck = deckRepo.findByIdAndUserId(deckId, authUserId)
+            .orElseThrow(() -> new ResourceNotFoundException("Deck not found"));
+
+        Set<String> takenFronts = cardRepo.findFrontsByDeckId(deckId).stream()
+            .map(front -> front.toLowerCase(Locale.ROOT))
+            .collect(Collectors.toSet());
+
+        List<CardResponse> created = new ArrayList<>();
+        int skippedCount = 0;
+
+        for (CreateCardRequest request : requests) {
+            if (!validator.validate(request).isEmpty()) {
+                skippedCount++;
+                continue;
+            }
+            if (!takenFronts.add(request.front().toLowerCase(Locale.ROOT))) {
+                skippedCount++;
+                continue;
+            }
+            try {
+                created.add(persist(managedDeck, request));
+            } catch (DataIntegrityViolationException ex) {
+                takenFronts.remove(request.front().toLowerCase(Locale.ROOT));
+                skippedCount++;
+                log.debug("Bulk create skipped a card rejected by the unique index for deck {}: front={}",
+                    deckId, request.front());
+            }
+        }
+
+        return new CardBulkCreateResponse(created, created.size(), skippedCount);
+    }
+
+    /** Shared creation path of {@link #create} and {@link #createBulk}: mapper + save + pending flag + response. */
+    private CardResponse persist(Deck managedDeck, CreateCardRequest request) {
+        Card toPersist = cardMapper.toEntity(managedDeck, request, Instant.now(clock));
+        toPersist = cardRepo.save(toPersist);
+        managedDeck.setHasPendingCards(true);
+        return cardMapper.toResponse(toPersist);
     }
 
     @Transactional
