@@ -2,6 +2,7 @@ package com.cards.api.integration.mcp;
 
 import com.cards.api.dto.response.AgentTokenCreatedResponse;
 import com.cards.api.dto.SecurityUser;
+import com.cards.api.entity.Card;
 import com.cards.api.entity.Deck;
 import com.cards.api.entity.User;
 import com.cards.api.infraestructure.mother.CardMother;
@@ -277,6 +278,29 @@ class McpServerIntegrationTest {
 
             assertThat(names).contains("create_deck", "update_deck", "delete_deck");
         }
+
+        @Test
+        @DisplayName("card tools are discoverable; create_cards exposes a cards array of front/back objects")
+        void listsCardTools() throws Exception {
+            Agent agent = newAgent("tools-cards");
+
+            McpSyncClient client = connect(agent.token());
+            client.initialize();
+            McpSchema.ListToolsResult tools = client.listTools();
+
+            List<String> names = tools.tools().stream().map(McpSchema.Tool::name).toList();
+            assertThat(names).contains("create_cards", "get_card", "list_cards", "update_card", "delete_card");
+
+            McpSchema.Tool createCards = tools.tools().stream()
+                    .filter(t -> t.name().equals("create_cards")).findFirst().orElseThrow();
+            assertThat(createCards.description()).isNotBlank();
+            String schema = jsonOf(objectMapper.writeValueAsString(createCards.inputSchema())).toString();
+            assertThat(schema)
+                    .contains("deckId")
+                    .contains("cards")
+                    .contains("front")
+                    .contains("back");
+        }
     }
 
     // ======================== TOOL CALL OK ========================
@@ -480,6 +504,493 @@ class McpServerIntegrationTest {
             malloryClient.initialize();
             JsonNode listing = jsonOf(callToolJson(malloryClient, "list_decks", Map.of()));
             assertThat(deckNamesOf(listing)).containsExactly("Mallory Precious");
+        }
+    }
+
+    // ======================== CREATE CARDS (BULK) ========================
+
+    @Nested
+    @DisplayName("create_cards tool call (bulk 1-50)")
+    class CreateCards {
+
+        private Map<String, Object> card(String front, String back) {
+            return Map.of("front", front, "back", back);
+        }
+
+        private static List<String> createdFrontsOf(JsonNode payload) {
+            List<String> fronts = new java.util.ArrayList<>();
+            payload.get("created").forEach(c -> fronts.add(c.get("front").asText()));
+            return fronts;
+        }
+
+        @Test
+        @DisplayName("creates several cards in one call and returns them with ids")
+        void createsSeveralCardsInOneCall() throws Exception {
+            Agent agent = newAgent("bulk-creator");
+            Deck deck = newDeck(agent, "PDF Chapter 1");
+
+            McpSyncClient client = connect(agent.token());
+            client.initialize();
+            JsonNode payload = jsonOf(callToolJson(client, "create_cards", Map.of(
+                    "deckId", deck.getId(),
+                    "cards", List.of(
+                            card("¿Qué es SM-2?", "Un algoritmo de repetición espaciada"),
+                            card("¿Qué es un Agent Token?", "Credencial opaca del agente IA")))));
+
+            assertThat(payload.get("createdCount").asInt()).isEqualTo(2);
+            assertThat(payload.get("skippedCount").asInt()).isZero();
+            assertThat(createdFrontsOf(payload)).containsExactly(
+                    "¿Qué es SM-2?", "¿Qué es un Agent Token?");
+            assertThat(payload.get("created").get(0).get("id").asLong()).isPositive();
+            assertThat(cardRepository.findAllByDeckId(deck.getId())).hasSize(2);
+        }
+
+        @Test
+        @DisplayName("accepts the lower bound of exactly 1 card")
+        void acceptsSingleCard() throws Exception {
+            Agent agent = newAgent("bulk-one");
+            Deck deck = newDeck(agent, "Single Card Deck");
+
+            McpSyncClient client = connect(agent.token());
+            client.initialize();
+            JsonNode payload = jsonOf(callToolJson(client, "create_cards", Map.of(
+                    "deckId", deck.getId(),
+                    "cards", List.of(card("única", "the only card")))));
+
+            assertThat(payload.get("createdCount").asInt()).isEqualTo(1);
+            assertThat(payload.get("skippedCount").asInt()).isZero();
+            assertThat(createdFrontsOf(payload)).containsExactly("única");
+        }
+
+        @Test
+        @DisplayName("accepts the upper bound of 50 cards")
+        void acceptsFiftyCards() throws Exception {
+            Agent agent = newAgent("bulk-50");
+            Deck deck = newDeck(agent, "Big Deck");
+
+            List<Map<String, Object>> cards = new java.util.ArrayList<>();
+            for (int i = 1; i <= 50; i++) {
+                cards.add(card("Front " + i, "Back " + i));
+            }
+
+            McpSyncClient client = connect(agent.token());
+            client.initialize();
+            JsonNode payload = jsonOf(callToolJson(client, "create_cards", Map.of(
+                    "deckId", deck.getId(), "cards", cards)));
+
+            assertThat(payload.get("createdCount").asInt()).isEqualTo(50);
+            assertThat(payload.get("skippedCount").asInt()).isZero();
+            assertThat(cardRepository.findAllByDeckId(deck.getId())).hasSize(50);
+        }
+
+        @Test
+        @DisplayName("an empty cards array fails with a clear error")
+        void rejectsEmptyArray() throws Exception {
+            Agent agent = newAgent("bulk-empty");
+            Deck deck = newDeck(agent, "Empty Try");
+
+            McpSyncClient client = connect(agent.token());
+            client.initialize();
+            McpSchema.CallToolResult result = client.callTool(new McpSchema.CallToolRequest("create_cards",
+                    Map.of("deckId", deck.getId(), "cards", List.of())));
+
+            assertThat(result.isError()).isTrue();
+            assertThat(textContentOf(result)).contains("between 1 and 50");
+        }
+
+        @Test
+        @DisplayName("more than 50 cards fails with a clear error")
+        void rejectsMoreThanFifty() throws Exception {
+            Agent agent = newAgent("bulk-51");
+            Deck deck = newDeck(agent, "Greedy Deck");
+
+            List<Map<String, Object>> cards = new java.util.ArrayList<>();
+            for (int i = 1; i <= 51; i++) {
+                cards.add(card("Front " + i, "Back " + i));
+            }
+
+            McpSyncClient client = connect(agent.token());
+            client.initialize();
+            McpSchema.CallToolResult result = client.callTool(new McpSchema.CallToolRequest("create_cards",
+                    Map.of("deckId", deck.getId(), "cards", cards)));
+
+            assertThat(result.isError()).isTrue();
+            assertThat(textContentOf(result)).contains("between 1 and 50");
+            assertThat(cardRepository.findAllByDeckId(deck.getId())).isEmpty();
+        }
+
+        @Test
+        @DisplayName("invalid cards are skipped and reported, valid ones are still created")
+        void skipsInvalidCardsAndReportsCount() throws Exception {
+            Agent agent = newAgent("bulk-mixed");
+            Deck deck = newDeck(agent, "Mixed Deck");
+            cardRepository.save(CardMother.createNew(deck, "already there", "existing"));
+
+            McpSyncClient client = connect(agent.token());
+            client.initialize();
+            JsonNode payload = jsonOf(callToolJson(client, "create_cards", Map.of(
+                    "deckId", deck.getId(),
+                    "cards", List.of(
+                            card("¿Qué es SM-2?", "Algoritmo de repetición espaciada"),
+                            card("   ", "blank front"),
+                            card("x".repeat(256), "front too long"),
+                            card("already there", "duplicate of existing front"),
+                            card("x".repeat(5001), "back too long")))));
+
+            assertThat(payload.get("createdCount").asInt()).isEqualTo(1);
+            assertThat(payload.get("skippedCount").asInt()).isEqualTo(4);
+            assertThat(createdFrontsOf(payload)).containsExactly("¿Qué es SM-2?");
+            assertThat(cardRepository.findAllByDeckId(deck.getId())).hasSize(2);
+        }
+
+        @Test
+        @DisplayName("a front duplicated within the batch is skipped (the first insert counts)")
+        void skipsInBatchDuplicate() throws Exception {
+            Agent agent = newAgent("bulk-twice");
+            Deck deck = newDeck(agent, "Twice Deck");
+
+            McpSyncClient client = connect(agent.token());
+            client.initialize();
+            JsonNode payload = jsonOf(callToolJson(client, "create_cards", Map.of(
+                    "deckId", deck.getId(),
+                    "cards", List.of(
+                            card("same front", "first"),
+                            card("same front", "second")))));
+
+            assertThat(payload.get("createdCount").asInt()).isEqualTo(1);
+            assertThat(payload.get("skippedCount").asInt()).isEqualTo(1);
+            assertThat(createdFrontsOf(payload)).containsExactly("same front");
+        }
+
+        @Test
+        @DisplayName("a foreign deck and a missing deck are indistinguishable (generic Deck not found)")
+        void foreignAndMissingDecksAreGenericNotFound() throws Exception {
+            Agent alice = newAgent("bulk-foreign");
+            Agent mallory = newAgent("bulk-victim");
+            Deck malloryDeck = newDeck(mallory, "Mallory Private");
+
+            McpSyncClient client = connect(alice.token());
+            client.initialize();
+
+            Map<String, Object> foreignArgs = Map.of("deckId", malloryDeck.getId(),
+                    "cards", List.of(card("hola", "hello")));
+            McpSchema.CallToolResult foreign = client.callTool(new McpSchema.CallToolRequest("create_cards", foreignArgs));
+            assertThat(foreign.isError()).isTrue();
+
+            Map<String, Object> missingArgs = Map.of("deckId", malloryDeck.getId() + 99999,
+                    "cards", List.of(card("hola", "hello")));
+            McpSchema.CallToolResult missing = client.callTool(new McpSchema.CallToolRequest("create_cards", missingArgs));
+            assertThat(missing.isError()).isTrue();
+
+            assertThat(textContentOf(foreign)).contains("Deck not found");
+            assertThat(textContentOf(missing)).isEqualTo(textContentOf(foreign));
+            assertThat(cardRepository.findAllByDeckId(malloryDeck.getId())).isEmpty();
+        }
+    }
+
+    // ======================== GET CARD ========================
+
+    @Nested
+    @DisplayName("get_card tool call")
+    class GetCard {
+
+        @Test
+        @DisplayName("returns the token owner's card with its fields")
+        void returnsOwnCard() throws Exception {
+            Agent agent = newAgent("card-reader");
+            Deck deck = newDeck(agent, "Readable");
+            cardRepository.save(CardMother.createNew(deck, "¿Qué es un deck?", "Un grupo de tarjetas"));
+
+            McpSyncClient client = connect(agent.token());
+            client.initialize();
+            long cardId = cardRepository.findAllByDeckId(deck.getId()).getFirst().getId();
+            JsonNode payload = jsonOf(callToolJson(client, "get_card", Map.of("cardId", cardId)));
+
+            assertThat(payload.get("id").asLong()).isEqualTo(cardId);
+            assertThat(payload.get("front").asText()).isEqualTo("¿Qué es un deck?");
+            assertThat(payload.get("back").asText()).isEqualTo("Un grupo de tarjetas");
+            assertThat(payload.get("nextReviewDate").asText()).isNotBlank();
+        }
+
+        @Test
+        @DisplayName("a foreign card and a missing card are indistinguishable (generic Card not found)")
+        void foreignAndMissingCardsAreGenericNotFound() throws Exception {
+            Agent alice = newAgent("card-reader-foreign");
+            Agent mallory = newAgent("card-victim");
+            Deck malloryDeck = newDeck(mallory, "Mallory Cards");
+            Card malloryCard = cardRepository.save(CardMother.createNew(malloryDeck, "private front", "private back"));
+
+            McpSyncClient client = connect(alice.token());
+            client.initialize();
+
+            McpSchema.CallToolResult foreign = client.callTool(
+                    new McpSchema.CallToolRequest("get_card", Map.of("cardId", malloryCard.getId())));
+            assertThat(foreign.isError()).isTrue();
+
+            McpSchema.CallToolResult missing = client.callTool(
+                    new McpSchema.CallToolRequest("get_card", Map.of("cardId", malloryCard.getId() + 99999)));
+            assertThat(missing.isError()).isTrue();
+
+            assertThat(textContentOf(foreign)).contains("Card not found");
+            assertThat(textContentOf(missing)).isEqualTo(textContentOf(foreign));
+        }
+    }
+
+    // ======================== LIST CARDS ========================
+
+    @Nested
+    @DisplayName("list_cards tool call")
+    class ListCards {
+
+        private Card newCardAt(Deck deck, String front, String back, Instant nextReviewDate) {
+            Card card = CardMother.createNew(deck, front, back);
+            card.setNextReviewDate(nextReviewDate);
+            return cardRepository.save(card);
+        }
+
+        private static List<String> frontsOf(JsonNode payload) {
+            List<String> fronts = new java.util.ArrayList<>();
+            payload.get("cards").forEach(c -> fronts.add(c.get("front").asText()));
+            return fronts;
+        }
+
+        @Test
+        @DisplayName("returns only the cards of the connected user's deck")
+        void returnsOnlyOwnersCards() throws Exception {
+            Agent alice = newAgent("lister");
+            Agent mallory = newAgent("lister-victim");
+            Deck aliceDeck = newDeck(alice, "Alice Cards");
+            newCardAt(aliceDeck, "A1", "back", Instant.now());
+            newCardAt(aliceDeck, "A2", "back", Instant.now());
+            Deck malloryDeck = newDeck(mallory, "Mallory Cards");
+            newCardAt(malloryDeck, "M1", "back", Instant.now());
+
+            McpSyncClient client = connect(alice.token());
+            client.initialize();
+            JsonNode payload = jsonOf(callToolJson(client, "list_cards", Map.of("deckId", aliceDeck.getId())));
+
+            assertThat(frontsOf(payload)).containsExactly("A1", "A2");
+        }
+
+        @Test
+        @DisplayName("a foreign deck and a missing deck are indistinguishable (generic Deck not found)")
+        void foreignAndMissingDecksAreGenericNotFound() throws Exception {
+            Agent alice = newAgent("lister-foreign");
+            Agent mallory = newAgent("lister-victim-2");
+            Deck malloryDeck = newDeck(mallory, "Mallory Hidden");
+
+            McpSyncClient client = connect(alice.token());
+            client.initialize();
+
+            McpSchema.CallToolResult foreign = client.callTool(
+                    new McpSchema.CallToolRequest("list_cards", Map.of("deckId", malloryDeck.getId())));
+            assertThat(foreign.isError()).isTrue();
+
+            McpSchema.CallToolResult missing = client.callTool(
+                    new McpSchema.CallToolRequest("list_cards", Map.of("deckId", malloryDeck.getId() + 99999)));
+            assertThat(missing.isError()).isTrue();
+
+            assertThat(textContentOf(foreign)).contains("Deck not found");
+            assertThat(textContentOf(missing)).isEqualTo(textContentOf(foreign));
+        }
+
+        @Test
+        @DisplayName("paginates with the keyset scheme (pageSize, lastId, cursorValue)")
+        void paginatesWithKeysetScheme() throws Exception {
+            Agent agent = newAgent("card-paginator");
+            Deck deck = newDeck(agent, "Paginated");
+            Instant sharedDate = Instant.now().minusSeconds(60);
+            newCardAt(deck, "Card 1", "back", sharedDate);
+            newCardAt(deck, "Card 2", "back", sharedDate);
+            newCardAt(deck, "Card 3", "back", sharedDate);
+
+            McpSyncClient client = connect(agent.token());
+            client.initialize();
+
+            JsonNode page1 = jsonOf(callToolJson(client, "list_cards", Map.of("deckId", deck.getId(), "pageSize", 2)));
+            assertThat(frontsOf(page1)).containsExactly("Card 1", "Card 2");
+            JsonNode pagination = page1.get("pagination");
+            assertThat(pagination.get("hasNext").asBoolean()).isTrue();
+            long lastId = pagination.get("lastId").asLong();
+            String cursorValue = pagination.get("cursorValue").asText();
+            assertThat(lastId).isPositive();
+            assertThat(cursorValue).isNotBlank();
+
+            Map<String, Object> secondCall = new HashMap<>();
+            secondCall.put("deckId", deck.getId());
+            secondCall.put("pageSize", 2);
+            secondCall.put("lastId", lastId);
+            secondCall.put("cursorValue", cursorValue);
+            JsonNode page2 = jsonOf(callToolJson(client, "list_cards", secondCall));
+
+            assertThat(frontsOf(page2)).containsExactly("Card 3");
+            assertThat(page2.get("pagination").get("hasNext").asBoolean()).isFalse();
+        }
+
+        @Test
+        @DisplayName("a deck without cards returns an empty page, not an error")
+        void emptyDeckReturnsEmptyPage() throws Exception {
+            Agent agent = newAgent("empty-list");
+            Deck deck = newDeck(agent, "Empty Deck");
+
+            McpSyncClient client = connect(agent.token());
+            client.initialize();
+            JsonNode payload = jsonOf(callToolJson(client, "list_cards", Map.of("deckId", deck.getId())));
+
+            assertThat(payload.get("cards").isArray()).isTrue();
+            assertThat(payload.get("cards").size()).isZero();
+            assertThat(payload.get("pagination").get("hasNext").asBoolean()).isFalse();
+        }
+    }
+
+    // ======================== UPDATE CARD ========================
+
+    @Nested
+    @DisplayName("update_card tool call")
+    class UpdateCard {
+
+        private Card newCard(Deck deck, String front, String back) {
+            return cardRepository.save(CardMother.createNew(deck, front, back));
+        }
+
+        @Test
+        @DisplayName("updates front and back of the token owner's card")
+        void updatesOwnCard() throws Exception {
+            Agent agent = newAgent("updater");
+            Deck deck = newDeck(agent, "Updatable");
+            Card card = newCard(deck, "front v1", "back v1");
+
+            McpSyncClient client = connect(agent.token());
+            client.initialize();
+            JsonNode payload = jsonOf(callToolJson(client, "update_card", Map.of(
+                    "cardId", card.getId(), "front", "front v2", "back", "back v2")));
+
+            assertThat(payload.get("id").asLong()).isEqualTo(card.getId());
+            assertThat(payload.get("front").asText()).isEqualTo("front v2");
+            assertThat(payload.get("back").asText()).isEqualTo("back v2");
+        }
+
+        @Test
+        @DisplayName("partial update leaves the untouched field as is")
+        void partialUpdateLeavesOtherField() throws Exception {
+            Agent agent = newAgent("updater-partial");
+            Deck deck = newDeck(agent, "Partially Updatable");
+            Card card = newCard(deck, "front v1", "back v1");
+
+            McpSyncClient client = connect(agent.token());
+            client.initialize();
+            JsonNode payload = jsonOf(callToolJson(client, "update_card", Map.of(
+                    "cardId", card.getId(), "back", "back v2")));
+
+            assertThat(payload.get("front").asText()).isEqualTo("front v1");
+            assertThat(payload.get("back").asText()).isEqualTo("back v2");
+        }
+
+        @Test
+        @DisplayName("front longer than 255 characters fails with the same validation as REST")
+        void rejectsFrontLongerThan255() throws Exception {
+            Agent agent = newAgent("updater-too-long");
+            Deck deck = newDeck(agent, "Too Long");
+            Card card = newCard(deck, "front v1", "back v1");
+
+            McpSyncClient client = connect(agent.token());
+            client.initialize();
+            McpSchema.CallToolResult result = client.callTool(new McpSchema.CallToolRequest("update_card",
+                    Map.of("cardId", card.getId(), "front", "x".repeat(256))));
+
+            assertThat(result.isError()).isTrue();
+            assertThat(textContentOf(result)).contains("255");
+        }
+
+        @Test
+        @DisplayName("back longer than 5000 characters fails with the same validation as REST")
+        void rejectsBackLongerThan5000() throws Exception {
+            Agent agent = newAgent("updater-back-long");
+            Deck deck = newDeck(agent, "Back Too Long");
+            Card card = newCard(deck, "front v1", "back v1");
+
+            McpSyncClient client = connect(agent.token());
+            client.initialize();
+            McpSchema.CallToolResult result = client.callTool(new McpSchema.CallToolRequest("update_card",
+                    Map.of("cardId", card.getId(), "back", "x".repeat(5001))));
+
+            assertThat(result.isError()).isTrue();
+            assertThat(textContentOf(result)).contains("5000");
+        }
+
+        @Test
+        @DisplayName("a foreign card and a missing card are indistinguishable (generic Card not found)")
+        void foreignAndMissingCardsAreGenericNotFound() throws Exception {
+            Agent alice = newAgent("updater-foreign");
+            Agent mallory = newAgent("updater-card-victim");
+            Deck malloryDeck = newDeck(mallory, "Mallory Untouchable");
+            Card malloryCard = newCard(malloryDeck, "private", "back");
+
+            McpSyncClient client = connect(alice.token());
+            client.initialize();
+
+            McpSchema.CallToolResult foreign = client.callTool(new McpSchema.CallToolRequest("update_card",
+                    Map.of("cardId", malloryCard.getId(), "front", "Hijacked")));
+            assertThat(foreign.isError()).isTrue();
+
+            McpSchema.CallToolResult missing = client.callTool(new McpSchema.CallToolRequest("update_card",
+                    Map.of("cardId", malloryCard.getId() + 99999, "front", "Hijacked")));
+            assertThat(missing.isError()).isTrue();
+
+            assertThat(textContentOf(foreign)).contains("Card not found");
+            assertThat(textContentOf(missing)).isEqualTo(textContentOf(foreign));
+            assertThat(cardRepository.findById(malloryCard.getId()).orElseThrow().getFront())
+                    .isEqualTo("private");
+        }
+    }
+
+    // ======================== DELETE CARD ========================
+
+    @Nested
+    @DisplayName("delete_card tool call")
+    class DeleteCard {
+
+        @Test
+        @DisplayName("deletes the token owner's card and recomputes the deck's pending flag")
+        void deletesOwnCardAndRecomputesPendingFlag() throws Exception {
+            Agent agent = newAgent("card-deleter");
+            Deck deck = newDeck(agent, "Doomed Cards");
+            Card card = cardRepository.save(CardMother.createNew(deck, "front", "back"));
+            deck.setHasPendingCards(true);
+            deckRepository.save(deck);
+
+            McpSyncClient client = connect(agent.token());
+            client.initialize();
+            JsonNode payload = jsonOf(callToolJson(client, "delete_card", Map.of("cardId", card.getId())));
+
+            assertThat(payload.get("deleted").asBoolean()).isTrue();
+            assertThat(payload.get("cardId").asLong()).isEqualTo(card.getId());
+            assertThat(cardRepository.findAllByDeckId(deck.getId())).isEmpty();
+            assertThat(deckRepository.findById(deck.getId()).orElseThrow().getHasPendingCards()).isFalse();
+        }
+
+        @Test
+        @DisplayName("a foreign card and a missing card are indistinguishable (generic Card not found)")
+        void foreignAndMissingCardsAreGenericNotFound() throws Exception {
+            Agent alice = newAgent("card-eraser");
+            Agent mallory = newAgent("card-eraser-victim");
+            Deck malloryDeck = newDeck(mallory, "Mallory Precious Cards");
+            Card malloryCard = cardRepository.save(CardMother.createNew(malloryDeck, "private", "back"));
+
+            McpSyncClient client = connect(alice.token());
+            client.initialize();
+
+            McpSchema.CallToolResult foreign = client.callTool(
+                    new McpSchema.CallToolRequest("delete_card", Map.of("cardId", malloryCard.getId())));
+            assertThat(foreign.isError()).isTrue();
+
+            McpSchema.CallToolResult missing = client.callTool(
+                    new McpSchema.CallToolRequest("delete_card", Map.of("cardId", malloryCard.getId() + 99999)));
+            assertThat(missing.isError()).isTrue();
+
+            assertThat(textContentOf(foreign)).contains("Card not found");
+            assertThat(textContentOf(missing)).isEqualTo(textContentOf(foreign));
+            assertThat(cardRepository.findById(malloryCard.getId())).isPresent();
         }
     }
 

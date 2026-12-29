@@ -19,6 +19,9 @@ public interface CardRepository extends JpaRepository<Card, Long>, JpaSpecificat
 
     List<Card> findAllByDeckId(Long deckId);
 
+    @Query("SELECT c.front FROM Card c WHERE c.deck.id = :deckId")
+    List<String> findFrontsByDeckId(@Param("deckId") Long deckId);
+
     Optional<Card> findByIdAndDeck_User_Id(Long cardId, Long userId);
 
     boolean existsByFrontIgnoreCaseAndDeckId(String front, Long deckId);

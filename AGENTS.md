@@ -272,6 +272,16 @@ que describen el alcance (solo gestión de Decks/Cards).
 | `update_deck(deckId, name)`                 | nombre ≤ 100 (misma validación que REST) | Renombra solo decks del dueño; ajeno o inexistente → "Deck not found" genérico |
 | `delete_deck(deckId)`                       | —                                       | Borra el deck y sus cards en cascada (acción referencial de DB); ajeno o inexistente → "Deck not found" genérico; devuelve `{deleted, deckId}` |
 
+**Tools de Cards** (`CardMcpTools`, sobre `CardService`; ownership estricto y validaciones iguales a REST):
+
+| Tool                                        | Parámetros                              | Notas                                                                          |
+|---------------------------------------------|-----------------------------------------|--------------------------------------------------------------------------------|
+| `create_cards(deckId, cards)`               | `cards` = 1-50 ítems `{front, back}`    | Bulk agent-friendly: inválidas (front >255, back >5000, blank) y fronts duplicados (en deck o en lote) se **saltan**; devuelve `{created[], createdCount, skippedCount}`; 0 o >50 → error claro "between 1 and 50"; ajeno o inexistente → "Deck not found" genérico. El record de entrada `CardInput` no lleva constraints en el schema a propósito: el validador de schema del SDK MCP rechazaría la llamada entera antes de que la tool pudiera saltar cards |
+| `get_card(cardId)`                          | —                                       | Devuelve la card con `nextReviewDate`; ajena o inexistente → "Card not found" genérico |
+| `list_cards(deckId, pageSize, lastId, cursorValue)` | keyset espejo REST (`nextReviewDate` ASC, tiebreaker `id`) | Solo cards de decks del dueño; ajeno → "Deck not found" genérico; devuelve `{cards[], pagination{hasNext, lastId, cursorValue}}` |
+| `update_card(cardId, front?, back?)`        | ambos opcionales; front ≤255, back ≤5000 | Patch parcial (ambos null → sin cambios); duplicado → error-content; ajena o inexistente → "Card not found" genérico |
+| `delete_card(cardId)`                       | —                                       | Borra la card (el historial de reviews se preserva, FK SET NULL) y recalcula `hasPendingCards`; ajena o inexistente → "Card not found" genérico; devuelve `{deleted, cardId}` |
+
 - **Test seam:** `McpServerIntegrationTest` — cliente MCP SDK real (`HttpClientStreamableHttpTransport`) contra
   `/mcp` sobre la app completa con Testcontainers: handshake, `tools/list`, tool call OK (aislamiento entre
   usuarios, keyset), rechazos auth KO (raw HTTP con `ProblemDetail` exacto + cliente real sin token válido).
